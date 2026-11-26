@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./r state)",
+      "Bash(./r look)",
+      "Bash(./r wrist)",
+      "Bash(./r front)",
+      "Read(~/nexarm-imitation/outputs/agent_runs/**)"
+    ]
+  }
+}

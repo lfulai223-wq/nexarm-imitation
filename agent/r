@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# 短命令：./r look、./r hover……（给 agent 用，见 agent/CLAUDE.md）
+exec "$HOME/nexarm-teleop-latency/vendor-nexarm/finsh/.venv/bin/python" "$(dirname "$0")/robot.py" "$@"
