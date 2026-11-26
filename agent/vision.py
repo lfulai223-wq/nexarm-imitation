@@ -14,7 +14,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 W, H = 640, 360
-_ref = json.loads((ROOT / "data" / "reference" / "aruco_front.json").read_text())
+# 用 agent/calibration/ 里冻结的一份基准码位置（2026-11-17 存的 data/reference/aruco_front.json 原样复制）：手教表的坐标就在这个基准里，
+# 以后 check_setup --save-reference 重存 data/reference 也不会让手教表对不上
+_ref = json.loads((ROOT / "agent" / "calibration" / "aruco_front.json").read_text())
 REF = {int(k): np.array(v).mean(0) * W / 1920 for k, v in _ref.items()}  # 码中心，基准画面像素
 # ID 0 在起始姿势时被从臂挡住，基准里没有；从第三批示范中途手臂移开时的画面量出来（4 条，差 1–2 像素）
 REF.setdefault(0, np.array([291.5, 132.4]))

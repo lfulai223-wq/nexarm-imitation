@@ -63,5 +63,5 @@ At the end, report in one or two sentences: success or not, how many attempts, a
   purple outline in `look` images is the search area. The bin is the white tub at the top right.
 - One end of the medicine box has an orange pattern the same color as the table, so the green outline often misses that
   end. That is expected and fine.
-- Grasp poses come from 20 hand-taught examples (`outputs/agent_teach/points.jsonl`); boxes near the edge of the start
+- Grasp poses come from 20 hand-taught examples (`agent/calibration/teach_points.jsonl`); boxes near the edge of the start
   area are less accurate than boxes near the middle.

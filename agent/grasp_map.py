@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """手教对照表 → 抓取姿势（2026-11-26，agent 方案）。
 
-输入：outputs/agent_teach/points.jsonl（agent/teach.py 记的 20 个点：药盒在基准画面里的中心、朝向，上方和夹取时的关节角）。
+输入：agent/calibration/teach_points.jsonl（agent/teach.py 记的 20 个点：药盒在基准画面里的中心、朝向，上方和夹取时的关节角）。
 给一个新的药盒中心 (x, y)（基准画面像素）和朝向 a（度），算上方、夹取两个姿势（6 个关节，夹爪张开）：
   - 关节 1–3：药盒中心的二次多项式，带一点岭回归（20 个点，边上不至于甩出去）；
   - 关节 4：用"肩 + 肘 − 腕俯仰 = 常数"（手教时夹爪竖直朝下，这个和的标准差只有 30 计数）由 2、3 算出；
@@ -20,7 +20,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-POINTS = ROOT / "outputs" / "agent_teach" / "points.jsonl"
+# 手教表放在仓库里（agent/calibration/），别人克隆下来也能跑；"image" 字段指向 outputs/agent_teach/ 里的照片，照片拍到房间，不进 git
+POINTS = ROOT / "agent" / "calibration" / "teach_points.jsonl"
 WRIST_LO, WRIST_HI = 2048 - 1030, 2048 + 1030
 GRIP_OPEN = 1198
 RIDGE = 0.3

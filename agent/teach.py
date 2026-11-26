@@ -12,7 +12,7 @@
 超出时从臂会卡住（2026-11-25 wrist_check.py），这样教出来的姿势都是从臂真能到的。
 
 按键（全局监听）：→ 下一步   ← 这个点重来   Esc 存盘退出
-提示用 scripts/voice.py（女声 + 桌面通知）。结果追加到 outputs/agent_teach/points.jsonl，重新运行接着编号。
+提示用 scripts/voice.py（女声 + 桌面通知）。结果追加到 agent/calibration/teach_points.jsonl（照片在 outputs/agent_teach/img/），重新运行接着编号。
 
     V=~/nexarm-teleop-latency/vendor-nexarm/finsh/.venv/bin/python
     $V agent/teach.py            # 开始前两条臂都放在休息姿势
@@ -171,7 +171,7 @@ def main() -> None:
 
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "img").mkdir(exist_ok=True)
-    log = OUT / "points.jsonl"
+    log = ROOT / "agent" / "calibration" / "teach_points.jsonl"  # 照片留在 OUT/img（不进 git）
     done = sum(1 for _ in log.open()) if log.exists() else 0
     keys: queue.Queue[str] = queue.Queue()
 
