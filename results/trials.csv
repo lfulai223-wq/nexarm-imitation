@@ -225,3 +225,43 @@ pi05_12k_rtc_rb_lamp,"pi0.5, RTC",2026-11-22,40,robust8,extra side lamp,5,center
 pi05_12k_rtc_rb_lamp,"pi0.5, RTC",2026-11-22,40,robust8,extra side lamp,6,right edge middle,diagonal,success,9.28,2,12.82,,593,66.8,129,0,frame_times
 pi05_12k_rtc_rb_lamp,"pi0.5, RTC",2026-11-22,40,robust8,extra side lamp,7,top edge middle,vertical,success,5.76,3,9.23,,594,66.8,132,0,frame_times
 pi05_12k_rtc_rb_lamp,"pi0.5, RTC",2026-11-22,40,robust8,extra side lamp,8,left edge middle,diagonal,success,7.87,4,20.10,,593,66.8,121,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,1,top edge middle,horizontal,fail,10.70,1,,,594,66.8,134,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,2,right edge middle,vertical,success,6.69,1,10.83,,594,66.8,126,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,3,bottom edge middle,diagonal,fail,28.79,3,,,594,66.8,116,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,4,left edge middle,horizontal,success,12.43,1,17.24,22.6,594,66.8,130,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,5,center toward top-right,diagonal-mirrored,fail,,0,,,594,66.8,141,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,6,right edge middle,horizontal,success,27.32,2,37.41,,593,66.8,132,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,7,center toward bottom-left,vertical,success,18.89,1,22.37,,593,66.8,121,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,8,top edge middle,diagonal,success,11.03,1,15.51,,594,66.8,126,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,9,center toward bottom-right,horizontal,fail,9.17,2,,,594,66.8,128,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,10,left edge middle,vertical,fail,33.13,2,,,593,66.8,133,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,11,bottom edge middle,horizontal,fail,31.05,3,,,593,66.8,121,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,12,center toward top-left,vertical,success,6.43,1,11.10,,594,66.8,135,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,13,right edge middle,diagonal,success,14.70,1,20.85,,594,66.8,122,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,14,center toward top-right,horizontal,success,8.52,1,13.33,,594,66.8,154,1,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,15,top edge middle,vertical,success,5.42,1,9.76,,594,66.8,127,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,16,left edge middle,diagonal,fail,39.00,1,,,593,66.8,128,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,17,center toward bottom-right,vertical,success,11.62,1,16.90,,593,66.8,128,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,18,center toward bottom-left,diagonal,fail,,0,,,594,66.8,130,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,19,bottom edge middle,vertical,success,0.20,1,4.21,,593,66.8,131,0,frame_times
+pi05_v3_18k_rtc_r3,"pi0.5, RTC, 150 demos (batch 3)",2026-11-24,40,fixed2,standard,20,center toward top-left,horizontal,fail,,0,,,594,66.8,132,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,1,top edge middle,horizontal,success,9.58,1,17.20,,594,66.8,139,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,2,right edge middle,vertical,success,5.49,1,8.69,,594,66.8,123,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,3,bottom edge middle,diagonal,fail,24.05,4,,,594,66.8,117,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,4,left edge middle,horizontal,fail,17.18,3,,,594,66.8,126,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,5,center toward top-right,diagonal-mirrored,success,6.82,1,11.83,,594,66.8,123,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,6,right edge middle,horizontal,success,20.64,1,24.98,29.3,593,66.8,134,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,7,center toward bottom-left,vertical,fail,5.75,3,,,594,66.8,125,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,8,top edge middle,diagonal,fail,7.37,1,,,593,66.8,154,1,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,9,center toward bottom-right,horizontal,fail,,0,,,594,66.8,118,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,10,left edge middle,vertical,success,2.79,2,12.07,,594,66.8,115,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,11,bottom edge middle,horizontal,success,11.03,1,16.24,,594,66.8,130,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,12,center toward top-left,vertical,success,6.10,1,9.24,,594,66.8,150,1,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,13,right edge middle,diagonal,success,7.76,1,11.84,,594,66.8,128,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,14,center toward top-right,horizontal,success,9.81,1,12.81,,593,66.8,120,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,15,top edge middle,vertical,success,5.82,3,15.37,,594,66.8,128,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,16,left edge middle,diagonal,success,6.68,2,9.56,,594,66.8,115,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,17,center toward bottom-right,vertical,success,6.02,2,9.09,,594,66.8,126,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,18,center toward bottom-left,diagonal,success,18.04,1,21.04,,593,66.8,132,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,19,bottom edge middle,vertical,success,0.20,1,3.14,,593,66.8,129,0,frame_times
+pi05_12k_rtc_r3,"pi0.5, RTC",2026-11-24,40,fixed2,standard,20,center toward top-left,horizontal,fail,,0,,,594,66.8,130,0,frame_times

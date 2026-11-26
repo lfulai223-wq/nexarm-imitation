@@ -13,3 +13,5 @@ pi05_12k_rtc_r2,8,9.0,fail,fail,put the box back
 pi05_12k_rtc_r2,11,18.0,fail,fail,put the dropped box back
 pi05_12k_rtc_r2,14,15.9,fail,fail,reached in to the dropped box
 pi05_12k_rtc_r2,20,14.3,fail,fail,set the box flat again after it stood up
+pi05_v3_18k_rtc_r3,4,22.6,success,success,a person stood at the left edge of the frame after the release at 17.2 s; did not touch the box
+pi05_12k_rtc_r3,6,29.3,success,success,a hand at the left edge of the frame after the release at 25.0 s; did not touch the box

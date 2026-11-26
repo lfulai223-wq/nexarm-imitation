@@ -86,3 +86,18 @@ pi05_12k_rtc_rb_lamp,2,lost_after_lift,,high,"carried the box over the bin but s
 pi05_12k_rtc_rb_lamp,3,aligned_no_grasp,,low,"box centred between the fingers, washed out in the wrist camera; one 7 s close, never lifted"
 pi05_12k_rtc_rb_lamp,4,wrong_place,,medium,"closed beside the box, which sat at the edge of the wrist camera; two closes"
 pi05_12k_rtc_rb_lamp,5,lost_after_lift,,medium,lifted the box and dropped it at once; the arm went to the bin empty
+pi05_v3_18k_rtc_r3,1,lost_after_lift,1,medium,closed at 10.7 s and lifted the box hanging by one end; it never reached the bin
+pi05_v3_18k_rtc_r3,3,lost_after_lift,1,low,hovered until 28.8 s; then lifted the box hanging by one end; three closes
+pi05_v3_18k_rtc_r3,5,orientation,,medium,box diagonal across the fingers in the wrist camera; never closed
+pi05_v3_18k_rtc_r3,9,aligned_no_grasp,,low,box lengthwise between the fingers in the wrist camera; two closes did not lift it
+pi05_v3_18k_rtc_r3,10,aligned_no_grasp,,low,hovered over the box for about 30 s; two closes at 33 s did not lift it
+pi05_v3_18k_rtc_r3,11,lost_after_lift,1,medium,hovered until 31 s; then lifted the box hanging by one end next to the bin; three closes
+pi05_v3_18k_rtc_r3,16,pushed,,low,never closed; the box ended up moved toward the bin
+pi05_v3_18k_rtc_r3,18,offset,,medium,box beside the right finger in the wrist camera; never closed
+pi05_v3_18k_rtc_r3,20,aligned_no_grasp,,medium,box wedged between the open fingers from about 4 s and carried around near the bin; the gripper never closed (max reading 1241)
+pi05_12k_rtc_r3,3,lost_after_lift,1,low,first close at 24 s held the box near one end and carried it next to the bin; never released over it
+pi05_12k_rtc_r3,4,lost_after_lift,1,medium,lifted the box hanging by one end; three closes
+pi05_12k_rtc_r3,7,orientation,,medium,box diagonal across the fingers in the wrist camera; two closes did not lift it
+pi05_12k_rtc_r3,8,lost_after_lift,1,low,lifted the box tilted after one close at 7.4 s; it did not reach the bin
+pi05_12k_rtc_r3,9,orientation,,low,reached the box at an angle and nudged it; never closed
+pi05_12k_rtc_r3,20,aligned_no_grasp,,medium,box wedged between the open fingers from about 4 s and carried around near the bin; the gripper never closed (max reading 1268); rescored from success

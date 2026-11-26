@@ -47,6 +47,8 @@ SESSIONS = [
     ("pi05_12k_rtc_rb_card", "pi0.5, RTC", "2026-11-22", 40, "robust8"),
     ("act102_100k_rb_lamp", "ACT, 102 demos", "2026-11-22", 40, "robust8"),
     ("pi05_12k_rtc_rb_lamp", "pi0.5, RTC", "2026-11-22", 40, "robust8"),
+    ("pi05_v3_18k_rtc_r3", "pi0.5, RTC, 150 demos (batch 3)", "2026-11-24", 40, "fixed2"),
+    ("pi05_12k_rtc_r3", "pi0.5, RTC", "2026-11-24", 40, "fixed2"),
 ]
 # 鲁棒性测试的条件（2026-11-22）：评测名结尾是条件；其余场次都是原条件（随机摆放第 9、10 次另有干扰物，见报告）
 CONDITION = {"_rb_card": "printed card beside the box", "_rb_lamp": "extra side lamp"}
