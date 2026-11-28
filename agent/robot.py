@@ -462,11 +462,6 @@ def cmd_align(args) -> None:
         return out(ok=False, error="左右边缘读数不对（要 0 ≤ 左 < 右 ≤ 640，宽度至少 60）")
     e = (L + R) / 2 - GRIP_CX
     gl, gr = L - FINGER_L, FINGER_R - R
-    if abs(e) <= ALIGN_TOL and gl >= MIN_GAP and gr >= MIN_GAP:
-        return out(ok=True, aligned=True, moved=False, error_px=round(e), gap_left=round(gl), gap_right=round(gr))
-    if R - L > FINGER_R - FINGER_L - 2 * MIN_GAP:
-        return out(ok=False, aligned=False, error="药盒比两指间距减去两边余量还宽，挪不出两边余量（药盒是不是翻成了宽面、或者斜着？）",
-                   width=round(R - L))
     hover, _, _ = _target_poses(st)
     k = _branch(st, hover)
     a = np.radians(st["target"]["angle_ref"])
@@ -474,11 +469,10 @@ def cmd_align(args) -> None:
     tkey = [round(v, 1) for v in st["target"]["center_ref"]]
     hist = st.get("align") if st.get("align", {}).get("target") == tkey else None
     calls = hist["calls"] if hist else 0
-    if calls >= ALIGN_CALLS_MAX:
-        return out(ok=False, aligned=False, error=f"已经 align {calls} 次还没对正，停下", error_px=round(e))
     g0, src = _align_gain()
     g = g0 * (-1) ** k
-    if hist and abs(hist["step"]) > 0.5:
+    # 上一次 align 挪过，这次的偏差就是挪完的结果：先实测增益（对正了也测，标定才准），再决定挪不挪
+    if hist and abs(hist["step"]) > 0.5 and not hist.get("measured"):
         gm_ = (e - hist["e"]) / hist["step"]
         if 3 <= abs(gm_) <= 40:  # 实测的增益（画面像素 / 基准像素）合理，就用它，并存成标定（按分支归一）
             g, src = gm_, "measured from the last align"
@@ -490,6 +484,17 @@ def cmd_align(args) -> None:
             cal["history"] = (cal.get("history", []) + [dict(time=datetime.now().isoformat(timespec="seconds"),
                                                               gain=round(gk, 2), branch=k)])[-30:]
             ALIGN_CAL.write_text(json.dumps(cal, ensure_ascii=False, indent=1))
+            hist["measured"] = True
+            st["align"] = hist
+            save_state(st)
+    if abs(e) <= ALIGN_TOL and gl >= MIN_GAP and gr >= MIN_GAP:
+        return out(ok=True, aligned=True, moved=False, error_px=round(e), gap_left=round(gl), gap_right=round(gr),
+                   gain=round(g, 1), gain_source=src)
+    if R - L > FINGER_R - FINGER_L - 2 * MIN_GAP:
+        return out(ok=False, aligned=False, error="药盒比两指间距减去两边余量还宽，挪不出两边余量（药盒是不是翻成了宽面、或者斜着？）",
+                   width=round(R - L))
+    if calls >= ALIGN_CALLS_MAX:
+        return out(ok=False, aligned=False, error=f"已经 align {calls} 次还没对正，停下", error_px=round(e))
     lim = ALIGN_STEP_MAX if src != "initial guess (sign unknown)" else ALIGN_STEP_MAX / 2  # 符号还没标定时第一步走小一点
     step = float(np.clip(-e / g, -lim, lim))
     off = np.array(st.get("offset", [0, 0])) + step * n
