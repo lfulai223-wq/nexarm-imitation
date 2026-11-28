@@ -12,7 +12,7 @@ trial,position,orientation,outcome,attempts,stage,seconds,date,note
 11,bottom edge middle,horizontal,fail,0,stopped,81,2026-11-26,"Wrist image almost black at hover (mean brightness 44, normally 105-123); box next to the base, likely in the arm's own shadow under fixed exposure"
 12,center toward top-left,vertical,fail,2,stopped,1466,2026-11-27,"First attempt off-centre (retried); second attempt refused to descend: shoulder 94 counts short of its target (limit 60) after the arm had held torque for ~13 h; fixed by a power cycle. Claude also sent grip close without waiting for the descend result (closed in the air, box untouched)"
 13,right edge middle,diagonal,success,1,ok,94,2026-11-28,"Tight margin on the right finger (~30 px), passed"
-14,center toward top-right,horizontal,fail,1,ok,80,2026-11-28,"Agent run looked normal throughout (holding true after close and lift, table empty after place); the operator scored it a failure without giving a reason"
+14,center toward top-right,horizontal,success,1,ok,80,2026-11-28,Corrected on 2026-11-28: the operator confirmed pressing F by mistake; the box was in the bin. Originally scored a failure
 15,top edge middle,vertical,fail,0,not_found,54,2026-11-28,"Box placed white face up; vision segments the blue print, so look found nothing"
 16,left edge middle,diagonal,success,1,ok,86,2026-11-28,
 17,center toward bottom-right,vertical,fail,0,wrist_check,45,2026-11-28,"Box off-centre to the right; right finger over the box edge, did not descend"

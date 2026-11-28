@@ -28,9 +28,9 @@ Three later experiments (sections 11–13):
 - **A wrist limit.** Part of the failures trace to the follower's wrist,
   which a firmware or servo setting stops at ±91°.
 - **A scripted pick-and-place.** Claude Code orchestrates it and the grasp
-  poses are taught by hand, with no learned policy. It scored 11/20 on the
-  second placement set. Every success came on the first try, and eight of its
-  nine failures came before the grasp.
+  poses are taught by hand, with no learned policy. It scored 12/20 on the
+  second placement set. Every success came on the first try, and all eight
+  failures came before the grasp.
 
 The day-by-day log, in Chinese and including dead ends, is
 [roadmap.md](roadmap.md). Every scored trial is in
@@ -706,17 +706,16 @@ where the agent had stopped, and the tool overrode it to F. No code changed duri
 
 | | Trials |
 |---|---|
-| Success, first attempt | 11 |
+| Success, first attempt | 12 |
 | Wrist check failed (finger over the box edge); in one of them two empty closes came first | 3 |
 | Refused: outside the taught area | 1 |
 | Wrist image too dark to judge | 1 |
 | Shoulder short of target, descend refused | 1 |
 | Box not found (white face up) | 1 |
 | Too few markers detected | 1 |
-| Operator scored a failure, agent run normal | 1 |
 
 - **Successes.** Each took 75–98 s from the operator's key to the end, median
-  83 s. The box was lifted 12 times and scored in the bin 11 times.
+  83 s. All 12 boxes that were lifted ended in the bin.
 - **Empty closes.** In trial 5 both closes ended above the box: the grasp
   height near the edge of the area was too high, as the leave-one-out errors
   predict.
@@ -730,14 +729,16 @@ where the agent had stopped, and the tool overrode it to F. No code changed duri
   power cycle the error was −3. In the same trial Claude sent `grip close`
   without waiting for the refused `descend`, which broke the one-command-at-
   a-time rule. The gripper closed in the air, and the box was not touched.
-- **Operator's call.** In trial 14 the agent's run looked normal (holding
-  after close and lift, and the table empty after place), but the operator
-  pressed F and gave no reason. The score stands.
+- **A wrong key, corrected.** In trial 14 the agent's run looked normal
+  (holding after close and lift, and the table empty after place), but the
+  operator pressed F. Asked afterwards, the operator confirmed it was the wrong
+  key and the box was in the bin, so the trial was re-scored as a success on
+  Nov 28. The CSV note records the change.
 
 Next to the policies on the same placements four days earlier (ACT 13/20,
 π0.5 RTC 13/20; not interleaved, so no test), the agent fails differently. It
 never fumbles a grasp it commits to; it stops instead. Placement by placement
-it succeeded alone 3 times against ACT's 5, and 2 times against RTC's 4. The
+it succeeded alone 4 times against ACT's 5, and 3 times against RTC's 4. The
 motion looks smooth because it is planned once per move and executed open
 loop. The same property means nothing corrects an off-centre box: three of
 the failures needed only a shift of a centimetre or two.
@@ -797,8 +798,8 @@ the failures needed only a shift of a centimetre or two.
   the operator, who stayed by the arm. Its grasp poses come from 20 taught
   examples, so it is tied to this box, desk and marker layout and is least
   accurate at the edge of the area. It has no closed-loop correction. It was
-  evaluated once, days after the policies, and one failure has no recorded
-  reason.
+  evaluated once, days after the policies, and one trial was re-scored after
+  the operator reported a wrong key.
 
 ## 16. Next steps
 
@@ -808,7 +809,7 @@ planned. What would come next:
 - Remove the wrist limit (servo or co-processor settings), then re-record
   the demos that crossed 90°.
 - Close the loop in the scripted agent: measure the box's offset in the wrist
-  image and re-centre before descending. Three of its nine failures needed
+  image and re-centre before descending. Three of its eight failures needed
   only a small shift. Also re-take a frame when markers are missed.
 - Quantify the jitter of each controller from the logged joints (jerk,
   jumps at chunk boundaries, speed at the first close), and compare execution

@@ -27,7 +27,7 @@ demo video. Second round:
 - 48 more demonstrations aimed at π0.5's grasp, with π0.5 retrained on all
   150 (no better, Nov 24);
 - a wrist that stops at ±91°, which explains part of those failures (Nov 25);
-- a scripted alternative driven by Claude Code: 11/20 on the second set
+- a scripted alternative driven by Claude Code: 12/20 on the second set
   (Nov 26–28).
 
 No more data collection or training is planned. The project follows
@@ -255,16 +255,17 @@ each moving command does not count as help.
 
 | Set 2 | Agent (Nov 26–28) | ACT, 102 demos (Nov 22) | π0.5, RTC (Nov 22) |
 |---|---|---|---|
-| Box in the bin | 11/20 | 13/20 | 13/20 |
+| Box in the bin | 12/20 | 13/20 | 13/20 |
 
 The sessions were days apart and not interleaved, so read this table for
 failure modes, not for a ranking. Placement by placement, the agent alone
-succeeded 3 times and ACT alone 5; against RTC it was 2 and 4.
+succeeded 4 times and ACT alone 5; against RTC it was 3 and 4.
 
 - **Every success came on the first attempt**, 75–98 s each (median 83 s,
-  mostly Claude reading images). The box was lifted 12 times and scored in the
-  bin 11 times; the twelfth is the operator's call below.
-- **Eight of the nine failures came before the grasp:**
+  mostly Claude reading images). All 12 boxes that were lifted ended in the
+  bin. Trial 14 was first keyed as a failure; the operator confirmed it was the
+  wrong key and the box was in the bin, and it was re-scored on Nov 28.
+- **All eight failures came before the grasp:**
   - 3 failed the wrist check: the box was off-centre with a finger over its
     edge, where descending can flip it, and a retry goes to the same spot.
   - 1 was refused as outside the taught area.
@@ -274,9 +275,6 @@ succeeded 3 times and ACT alone 5; against RTC it was 2 and 4.
     torque for about 13 h. Descend refused; a power cycle fixed it.
   - 1 had the box white face up, and segmentation looks for the blue print.
   - 1 had too few markers detected in the frame.
-  - The ninth was scored a failure by the operator although the agent's run
-    looked normal: holding after close and lift, and the table empty after
-    place. No reason was recorded.
 - **Smooth because it is open loop.** Each move is a straight line in joint
   space, planned once. That is also the weakness: the agent cannot correct an
   off-centre box, and it works only for this box, these markers and this
