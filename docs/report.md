@@ -19,9 +19,18 @@ trials with distractor objects or a standing box. In a robustness session
 (section 9), a printed card beside the box cost both policies three of eight
 placements, and an extra lamp cost π0.5 three and ACT one; π0.5 did not prove
 more robust. Four successes in which the operator had put a dropped box back
-during the run are scored as failures (section 8). A third batch of
-demonstrations aimed at π0.5's grasp has been recorded and both policies are
-being retrained (section 13).
+during the run are scored as failures (section 8).
+
+Three later experiments (sections 11–13):
+- **A third batch of demonstrations.** 48 more demos aimed at π0.5's grasp,
+  with π0.5 retrained on all 150, did not help: 10/20 against the old model's
+  14/20 within 25 s (p = 0.34). It still closed the gripper while moving.
+- **A wrist limit.** Part of the failures trace to the follower's wrist,
+  which a firmware or servo setting stops at ±91°.
+- **A scripted pick-and-place.** Claude Code orchestrates it and the grasp
+  poses are taught by hand, with no learned policy. It scored 11/20 on the
+  second placement set. Every success came on the first try, and eight of its
+  nine failures came before the grasp.
 
 The day-by-day log, in Chinese and including dead ends, is
 [roadmap.md](roadmap.md). Every scored trial is in
@@ -535,7 +544,205 @@ It closed in the first three frames, which pushed the old mean-of-five opening
 value up and hid the close. The opening value is now the minimum of the first
 five frames; re-running every earlier session left all outcomes unchanged.
 
-## 11. Problems found along the way
+## 11. A third batch of demonstrations (Nov 22–24)
+
+**Why.** Across sessions, π0.5's failures sat at the grasp: with RTC on the
+fixed placements, 7 of 11 failures gripped one end of the box and 7 of 11 lost
+it after lifting. In the last second before the first close its arm moves at
+about 360 counts/s (summed over five joints), against 51 in the demos and
+49–77 for ACT. Its first close in failures also reaches only 1580 (1760 in
+successes, 1729 in the demos). The plan, fixed before recording, was to make
+the pause and the squeeze that the demos already contain more pronounced.
+
+**Data.** 50 demos were planned on the set-1 positions only (20 positions × 2,
+the second pass a few centimetres off, plus 10 random), so that set 2 stayed
+unseen. The prompter added "pause above the middle, squeeze, lift straight
+up". 48 were kept after checking each one (14,793 frames). The pause came
+through: median joint speed in the last second before the first close was 12
+counts/s, against 54 in batches 1–2. The squeeze did not: commanded minus
+measured gripper position was at least 10 counts after the first close in 54%
+of demos, against 83%. The clean dataset has 150 demos and 40,932 frames.
+
+**Training.** π0.5 was fine-tuned again from `pi05_base`. The recipe was
+unchanged, with steps scaled to the data (12,000 × 40,932 / 26,139, rounded to
+18,000; 22 h 10 min). ACT was retrained on the same data (100,000 steps,
+3 h 27 min).
+
+**Evaluation** (Nov 24, set 2, both with RTC, interleaved, 40 s, all 40 trials
+valid). One old-π0.5 success was re-scored as a failure after the video
+showed the box stuck between the open fingers at 40 s; the new model's run at
+the same placement looked the same and was already scored a failure. No
+operator help was found.
+
+| | π0.5 v3: 150 demos, 18k steps | π0.5: 102 demos, 12k steps | Paired: only v3 / only old |
+|---|---|---|---|
+| Box in the bin within 25 s (joint data, primary) | 10/20 | 14/20 | 3 / 7, p = 0.34 |
+| Success within 40 s (operator) | 11/20 | 14/20 | 3 / 6, p = 0.51 |
+| Median joint speed in the last second before the first close (counts/s) | 348 | 321 | demos 12 (batch 3), 54 (batches 1–2) |
+| Firm grip after the first close | 4/16 | 5/18 | demos 54%, 83% |
+| Median time of the first close | 11.3 s | 7.1 s | |
+| Gripper never closed | 4 | 2 | |
+| Failures gripping one end (labelled) | 3/9 | 3/6 | |
+
+The old model's 14/20 matches its 13/20 on the same placements on Nov 22.
+The new model did not learn to stop before closing, and it gripped no more
+firmly. Three of its failures hovered over the box until 28–33 s before
+closing. It had both more data and more steps, so the change cannot be pinned
+on either. Because the demos themselves did not squeeze harder, only the pause
+half of the idea was tested. The planned session of ACT v3 against π0.5 v3 was
+not run (section 12).
+
+## 12. The wrist stops at ±91° (Nov 25)
+
+**Symptom.** During teleoperation the follower's wrist roll (ID 5) stopped
+following past about 90° clockwise, then jumped once the leader had turned
+further. In the demo data, when the leader goes below about 1000 counts the
+follower holds at 1000–1010, up to 340 counts behind. It then jumps within one
+frame to about 686, and jumps back on the return.
+
+**Tests** ([scripts/wrist_check.py](../scripts/wrist_check.py)):
+- **Torque off, turned by hand.** There is no restoring force, and readings
+  are continuous from 2500 to 117 counts (0° to 170° clockwise), at most 22
+  counts per 20 ms, with no gap. The encoder is fine. Torque only went off
+  when the firmware's broadcast command (61) was sent as well as the servo
+  torque command (98).
+- **Torque on, only the wrist stepped** from 1150 to 650 and back in steps of
+  25. It follows to 1025 (error 1–3 counts), holds at 1008 for every target
+  from 1000 to 700, and jumps to 686 at 675. It jumps back to 1007 at 700 on
+  the way back and follows again from 925. The path is identical in both
+  directions, with no hysteresis.
+
+That is a position limit, not friction. Wrist flex (ID 4) also stops at 3087
+when commanded to 3168, symmetric with 1008. Both joints are held within
+about ±1040 counts (±91.4°) of centre, and roll commands beyond about ±1360
+jump to 686 or 3410 (about ±120°). The vendor URDF's joint limit of
+±2.09 rad (±1362 counts) matches the jump points. The limit lives in the servo
+settings or the co-processor firmware; the driver used here sets none.
+
+**Effect on the data.** The leader has no limit, so demos that cross 90°
+record targets the follower never reached, several hundred counts away. That
+was 7 of the first 102 demos (1.6% of frames) and 10 of the 48 in batch 3
+(6.4% of frames). In 5 of the new π0.5's 9 failures the commanded wrist sat
+in the dead zone (command below 960, reading above 990) for 7.7–22 s. Those
+include two of the three late closes; the old model's failures spent at most
+4.8 s there. A plausible story is that batch 3 taught the new model to turn
+past 90°, the follower stayed put, and the policy kept adjusting over the
+box. That is a correlation; the stalls could follow from failing rather than
+cause it. Collection and training stopped here. Removing the limit would mean
+changing servo or firmware settings, then recording again.
+
+## 13. A scripted pick-and-place with Claude as the orchestrator (Nov 25–28)
+
+**Idea.** Both policies failed mostly at the grasp. This experiment keeps the
+task and the scene and takes learning out of the grasp. A short program does
+the motion; Claude Code decides the order of steps, looks at the camera
+images and stops when something looks wrong. The code is in
+[agent/](../agent/).
+
+**Perception.** [agent/vision.py](../agent/vision.py) aligns each stand-camera
+frame to a reference frame with an affine fit to the ArUco markers, so a
+camera knocked a few pixels still lines up. Inside the marker area it finds
+the largest blob of the box's colour and fits a minimum-area rectangle, giving
+the centre and angle. One end of the box has an orange print the colour of the
+desk and is missed, which shifts the centre about 1 cm along the long side.
+
+**Grasp poses: two dead ends and what worked.**
+- **From the demos.** The box is often hidden by the arm in the first frame,
+  so only about 80 of 147 demos were usable. The leave-one-out error was a
+  median of 52–54 counts at the elbow and wrist pitch, worst 120–146.
+- **From the vendor URDF**, fitting joint offsets, signs and gripper length.
+  Unconstrained, many solutions matched the demo grasps to 3 mm but put the
+  grasp height anywhere from −4 cm to +26 cm. With physical constraints the
+  best was still off by 1–4 cm. It was dropped.
+- **20 hand-taught grasps** (`agent/teach.py`). For each: a photo with the arm
+  out of view, a pose about 5 cm above the box, and the grasp.
+  [agent/grasp_map.py](../agent/grasp_map.py) fits base, shoulder and elbow as
+  ridge-regularised quadratics in the box centre. Wrist pitch follows from
+  keeping the gripper vertical (shoulder + elbow − wrist pitch had a standard
+  deviation of only 30 counts across the taught grasps). Wrist roll is
+  interpolated from the box angle with a 180° period and kept within ±1030
+  counts. Leave-one-out error: base median 24 counts (about 1 cm), worst 74;
+  elbow and wrist pitch median 33–38, worst 140–160, all three worst points at
+  the edge of the area.
+
+**Commands and safety** ([agent/robot.py](../agent/robot.py)). Claude can run
+only `./r` with one of park, look, hover, wrist, descend, grip open|close,
+lift, front, place and state. Each runs as its own process and prints one line
+of JSON.
+- Targets are clipped to each joint's 0.5–99.5% range in the demos.
+- Moves are straight lines in joint space at up to 400 counts/s (200 when
+  descending).
+- hover climbs vertically, crosses at height and comes down over the box. The
+  first version interpolated directly from the rest pose and pushed the box
+  away on the way.
+- A box outside the taught area is refused.
+- The phase order hover → descend → lift → place is checked from a state file.
+- The gripper stops 40 counts past contact, and the commanded value is kept so
+  that later commands do not relax it. A bug that did relax it in `lift` was
+  found on the first run and fixed.
+- "Holding" means a reading between 1350 and 2080 with the command at least
+  15 counts ahead. An empty close reads 2096–2109; a grasp across the box's
+  narrow side reads 2033.
+- Moving commands announce themselves by voice.
+
+**Procedure** ([agent/CLAUDE.md](../agent/CLAUDE.md)): park → look, check the
+outline → hover → wrist photo → descend → close, check holding → lift → stand
+photo, check the box is off the table → place → look. The wrist photo is
+checked for two things: the box is between the fingers, and there is visible
+table between each finger and the box's long edge. That second rule came from
+a run on Nov 26 where a finger landed on the box edge during the descent and
+flipped the box onto its narrow side: the wide face is almost as wide as the
+open gripper. Up to three attempts; any `ok: false` or wrong-looking image
+means stop and report. Claude Code asked for confirmation before every moving
+command.
+
+**Evaluation** (Nov 26–28, set 2, one trial per placement,
+[results/agent_trials.csv](../results/agent_trials.csv)). The rules were fixed
+beforehand. A trial succeeds only if the box ends in the bin with nobody
+touching it and without the agent stopping to ask. Its own retries count.
+Refusals and stops are failures. Confirming moving commands is not help. The
+operator scored each trial by key. Twice the operator pressed S on a trial
+where the agent had stopped, and the tool overrode it to F. No code changed during the test.
+
+| | Trials |
+|---|---|
+| Success, first attempt | 11 |
+| Wrist check failed (finger over the box edge); in one of them two empty closes came first | 3 |
+| Refused: outside the taught area | 1 |
+| Wrist image too dark to judge | 1 |
+| Shoulder short of target, descend refused | 1 |
+| Box not found (white face up) | 1 |
+| Too few markers detected | 1 |
+| Operator scored a failure, agent run normal | 1 |
+
+- **Successes.** Each took 75–98 s from the operator's key to the end, median
+  83 s. The box was lifted 12 times and scored in the bin 11 times.
+- **Empty closes.** In trial 5 both closes ended above the box: the grasp
+  height near the edge of the area was too high, as the leave-one-out errors
+  predict.
+- **Dark image.** Trial 11 had a mean wrist-image brightness of 44 against
+  105–123 normally, with the box beside the base and the wrist roll near its
+  limit, probably in the arm's own shadow under fixed exposure. Trial 19, at
+  almost the same spot, was normal.
+- **Shoulder.** In trial 12 the shoulder sat 77–94 counts above its target at
+  hover, and descend refuses beyond 60. Every hover the day before had been
+  within 3 counts. The arm had held torque at park for about 13 h; after a
+  power cycle the error was −3. In the same trial Claude sent `grip close`
+  without waiting for the refused `descend`, which broke the one-command-at-
+  a-time rule. The gripper closed in the air, and the box was not touched.
+- **Operator's call.** In trial 14 the agent's run looked normal (holding
+  after close and lift, and the table empty after place), but the operator
+  pressed F and gave no reason. The score stands.
+
+Next to the policies on the same placements four days earlier (ACT 13/20,
+π0.5 RTC 13/20; not interleaved, so no test), the agent fails differently. It
+never fumbles a grasp it commits to; it stops instead. Placement by placement
+it succeeded alone 3 times against ACT's 5, and 2 times against RTC's 4. The
+motion looks smooth because it is planned once per move and executed open
+loop. The same property means nothing corrects an off-centre box: three of
+the failures needed only a shift of a centimetre or two.
+
+## 14. Problems found along the way
 
 | Problem | How it showed | What was done |
 |---|---|---|
@@ -550,8 +757,12 @@ five frames; re-running every earlier session left all outcomes unchanged.
 | Operator helping during runs | Found on Nov 22 while labelling failures: the operator's hand putting a dropped box back in 13 runs, four of which then succeeded | Those four scored as failures; releases after a hand are ignored by the joint-data check; a spoken "hands off" at the start of each run (section 8) |
 | Stand camera at USB full speed | After a re-plug on Nov 23 it enumerated at 12 Mbit/s and delivered only 160×120; the setup check failed on resolution | Re-plugged until it came up at 480 Mbit/s; the setup check now catches this before recording |
 | GPU shared during a trial | An unrelated offline experiment ran on the GPU during the last 7 s of RTC trial 8 | No visible effect (longest frame gap 81 ms); nothing else runs on the GPU during evaluations |
+| Wrist torque would not switch off | The servo torque command alone left the wrist stiff | Sending the firmware's broadcast command as well (section 12) |
+| Shoulder sagging after holding torque all night | Agent trial 12: shoulder 77–94 counts short at hover, descend refused | Power cycle; switch the arm off between sessions |
+| Stand camera off the bus | Dropped at 22:13 on Nov 27 with USB protocol errors (-71) and did not come back | Re-plugged; marker positions matched the day before within 0.2 px |
+| Marker knocked | Marker 3 moved about 25 px while the box was being placed | Put back and checked against earlier frames before continuing |
 
-## 12. Limitations
+## 15. Limitations
 
 - 20 placements per set. No comparison reaches p < 0.05, and the π0.5 lead on
   set 1 was not repeated on set 2.
@@ -580,22 +791,28 @@ five frames; re-running every earlier session left all outcomes unchanged.
   and skips one action per chunk switch.
 - ACT and π0.5 use different chunk lengths (30 and 50); both re-plan about
   every 30 steps.
+- The retrained models were half evaluated: π0.5 v3 against the old π0.5
+  only. The wrist limit is in every batch of training data.
+- The scripted agent is not autonomous. Every moving command was confirmed by
+  the operator, who stayed by the arm. Its grasp poses come from 20 taught
+  examples, so it is tied to this box, desk and marker layout and is least
+  accurate at the edge of the area. It has no closed-loop correction. It was
+  evaluated once, days after the policies, and one failure has no recorded
+  reason.
 
-## 13. Next steps
+## 16. Next steps
 
-- **Under way: a third batch aimed at π0.5's grasp.** 48 demonstrations
-  (Nov 22–23) on the seven set-1 positions only, so that set 2 stays unseen:
-  the gripper stops over the middle of the box for about a second, closes,
-  and lifts straight up. The stop came through (median joint speed before the
-  first close 12 counts/s, against 54 in the first two batches); a harder
-  squeeze did not (commanded minus measured at least 10 counts in 54% of
-  closes, against 83%). π0.5 is being fine-tuned again from the base model on
-  all 150 demonstrations with the same recipe (18,000 steps, about 23 h), and
-  ACT retrained on the same data. The plan fixed before training: the new π0.5
-  against the current one on set 2, interleaved, looking at success and at
-  the speed before closing, the share of firm grips and one-ended grasps;
-  then the new ACT against the new π0.5. The new π0.5 has both more data and
-  more steps, so an improvement could not be pinned on either.
+The project is closed (2026-11-28); no more data collection or training is
+planned. What would come next:
+
+- Remove the wrist limit (servo or co-processor settings), then re-record
+  the demos that crossed 90°.
+- Close the loop in the scripted agent: measure the box's offset in the wrist
+  image and re-centre before descending. Three of its nine failures needed
+  only a small shift. Also re-take a frame when markers are missed.
+- Quantify the jitter of each controller from the logged joints (jerk,
+  jumps at chunk boundaries, speed at the first close), and compare execution
+  strategies for chunked policies.
 - Demonstrations with distractors and with the box standing, then positions
   outside the start area, which would be genuinely new.
 - Train the vision encoder as OpenPI does, on a larger GPU.

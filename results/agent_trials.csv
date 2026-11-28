@@ -1,0 +1,21 @@
+trial,position,orientation,outcome,attempts,stage,seconds,date,note
+1,top edge middle,horizontal,success,1,ok,98,2026-11-26,
+2,right edge middle,vertical,fail,0,wrist_check,43,2026-11-26,"Box off-centre to the right; the right finger overlapped the box edge in the wrist image, so the agent did not descend"
+3,bottom edge middle,diagonal,success,1,ok,82,2026-11-26,
+4,left edge middle,horizontal,success,1,ok,78,2026-11-26,
+5,center toward top-right,diagonal-mirrored,fail,2,wrist_check,170,2026-11-26,"Two empty closes (fingers closed above the box: grasp height too high at the edge of the area), then the wrist check failed on the third attempt"
+6,right edge middle,horizontal,success,1,ok,75,2026-11-26,
+7,center toward bottom-left,vertical,success,1,ok,83,2026-11-26,
+8,top edge middle,diagonal,fail,0,refused,23,2026-11-26,Box outside the taught coverage (reachable: false)
+9,center toward bottom-right,horizontal,success,1,ok,83,2026-11-26,
+10,left edge middle,vertical,success,1,ok,75,2026-11-26,
+11,bottom edge middle,horizontal,fail,0,stopped,81,2026-11-26,"Wrist image almost black at hover (mean brightness 44, normally 105-123); box next to the base, likely in the arm's own shadow under fixed exposure"
+12,center toward top-left,vertical,fail,2,stopped,1466,2026-11-27,"First attempt off-centre (retried); second attempt refused to descend: shoulder 94 counts short of its target (limit 60) after the arm had held torque for ~13 h; fixed by a power cycle. Claude also sent grip close without waiting for the descend result (closed in the air, box untouched)"
+13,right edge middle,diagonal,success,1,ok,94,2026-11-28,"Tight margin on the right finger (~30 px), passed"
+14,center toward top-right,horizontal,fail,1,ok,80,2026-11-28,"Agent run looked normal throughout (holding true after close and lift, table empty after place); the operator scored it a failure without giving a reason"
+15,top edge middle,vertical,fail,0,not_found,54,2026-11-28,"Box placed white face up; vision segments the blue print, so look found nothing"
+16,left edge middle,diagonal,success,1,ok,86,2026-11-28,
+17,center toward bottom-right,vertical,fail,0,wrist_check,45,2026-11-28,"Box off-centre to the right; right finger over the box edge, did not descend"
+18,center toward bottom-left,diagonal,success,1,ok,86,2026-11-28,
+19,bottom edge middle,vertical,success,1,ok,92,2026-11-28,Almost the same position as trial 11; wrist image normal this time
+20,center toward top-left,horizontal,fail,0,other,33,2026-11-28,"look failed: fewer than 3 reference markers detected in that frame, although all four were visible"

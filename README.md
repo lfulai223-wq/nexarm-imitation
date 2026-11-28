@@ -4,7 +4,9 @@ Imitation learning on a NexArm leader–follower arm: 102 teleoperated
 demonstrations of one task ("pick up the medicine box and put it in the bin"),
 ACT trained on them, π0.5 (a pretrained vision-language-action model)
 LoRA-fine-tuned on the same data on a single 16 GB GPU, and both evaluated on
-the real arm under the same conditions.
+the real arm under the same conditions. Last, an approach with no learned
+policy: Claude Code calls a few safe robot commands and judges the camera
+images, and the grasp poses come from 20 hand-taught examples.
 
 ![ACT and π0.5 on the same placement, side by side](docs/img/demo.gif)
 
@@ -16,13 +18,19 @@ second set they tied at 13. A 53 s video
 ([scripts/make_demo.py](scripts/make_demo.py)) adds a placement both policies
 solve, random placements, two failures and the first set's results.
 
-**Status:** first round complete: data collection, two policies, three
-real-robot evaluation sessions, a random-placement test and a demo video.
-Second round: a second set of 20 placements with the two policies
-interleaved, a review of every failure, and robustness tests with a card
-beside the box and an extra lamp (all done, 2026-11-22). Under way: 48 more
-demonstrations aimed at π0.5's grasp, and both policies retrained on all 150.
-The project follows
+**Status:** complete (2026-11-28). First round: data collection, two
+policies, three real-robot evaluation sessions, a random-placement test and a
+demo video. Second round:
+- a second set of 20 placements with the two policies interleaved;
+- a review of every failure;
+- robustness tests with a card beside the box and an extra lamp (Nov 22);
+- 48 more demonstrations aimed at π0.5's grasp, with π0.5 retrained on all
+  150 (no better, Nov 24);
+- a wrist that stops at ±91°, which explains part of those failures (Nov 25);
+- a scripted alternative driven by Claude Code: 11/20 on the second set
+  (Nov 26–28).
+
+No more data collection or training is planned. The project follows
 [nexarm-teleop-latency](https://github.com/lfulai223-wq/nexarm-teleop-latency),
 which measured and reduced the teleoperation latency of the same arm. See
 [what is not done](#limitations). Full write-up: [docs/report.md](docs/report.md).
@@ -153,6 +161,127 @@ on each placement. With eight placements this is a description, not a test.
   run is what keeps the lamp result honest: against Nov 22's 8/8, π0.5's 3/8
   under the lamp would have looked like a collapse.
 
+### A third batch of demonstrations: π0.5 did not improve
+
+Every failure review pointed at π0.5's grasp: it closes while the arm is still
+moving and often grips one end of the box. So 48 more demonstrations were
+recorded (Nov 22–23), on the set-1 positions only so that set 2 stayed unseen.
+In each one the gripper pauses for about a second over the middle of the box,
+then closes and lifts straight up. The pause shows in the data: the median
+joint speed in the last second before the first close was 12 counts/s,
+against 54 in the first two batches. A firmer squeeze did not: commanded minus
+measured gripper position was at least 10 counts in 54% of closes, against
+83%. π0.5 was fine-tuned again from the base model on all 150 demos with the
+same recipe (18,000 steps, 22 h). It was then run against the 102-demo π0.5 on
+set 2, both with RTC, interleaved (Nov 24):
+
+| | π0.5 v3: 150 demos, 18k steps | π0.5: 102 demos, 12k steps | Paired: only v3 / only old |
+|---|---|---|---|
+| Box in the bin within 25 s (joint data, primary) | 10/20 | 14/20 | 3 / 7, p = 0.34 |
+| Success within 40 s (operator) | 11/20 | 14/20 | 3 / 6, p = 0.51 |
+| Median joint speed in the last second before the first close (counts/s) | 348 | 321 | demos: 12 in batch 3, 54 in batches 1–2 |
+| Firm grip after the first close | 4/16 | 5/18 | demos: 54%, 83% |
+| Median time of the first close | 11.3 s | 7.1 s | |
+
+The new model did not learn to stop before closing, and it gripped no more
+firmly. It also had more data and more training steps, so the result cannot
+be pinned on either. ACT was retrained on the same 150 demos. The planned
+session of ACT v3 against π0.5 v3 was never run, because the wrist problem
+below turned up first.
+
+### The follower's wrist stops at ±91°
+
+During teleoperation the follower's wrist roll stopped following past about
+90° clockwise, then jumped. [scripts/wrist_check.py](scripts/wrist_check.py)
+separated the possible causes:
+- Torque off, turned by hand: the encoder reads continuously from 0° to 170°.
+- Torque on, only the wrist stepped: it follows down to 1025 counts, then
+  holds at 1008 for every target from 1000 to 700, and jumps to 686 at a target
+  of 675. It does the same in both directions, with no hysteresis.
+
+So it is a position limit, not friction. Wrist flex and roll are both held
+within about ±1040 counts (±91°) of centre, by the servo settings or the
+co-processor firmware. The leader has no such limit, so demonstrations past
+90° recorded targets the follower never reached: 7 of the first 102 demos
+crossed it, and 10 of the 48 in the third batch. In 5 of the new π0.5's 9
+failures the commanded wrist stayed in that dead zone for 7.7–22 s. Those
+include the trials where it hovered over the box until 28–33 s before
+closing. This is a correlation: the stalls could follow from failing rather
+than cause it.
+
+### A scripted grasp with Claude as the orchestrator
+
+The learned policies failed mostly at the grasp, so the last experiment took
+the grasp away from learning. [agent/](agent/) is a scripted pick-and-place.
+Claude Code drives it by calling a fixed set of commands, reading the images
+they save and deciding the next step. No policy is trained.
+
+- **Perception, down to three numbers.** `look` aligns the stand-camera frame
+  to a reference through the ArUco markers, segments the box, and returns its
+  centre and angle.
+- **Three numbers to joint angles.** The grasp poses come from 20
+  hand-taught grasps:
+  - base, shoulder and elbow: a quadratic fit in the box centre, with a little
+    ridge regularisation;
+  - wrist pitch: set so that the gripper stays vertical;
+  - wrist roll: interpolated from the box angle and kept within ±1030 counts.
+
+  Leave-one-out error: median 24 counts at the base (about 1 cm), 33–38 at the
+  elbow and wrist pitch, worst 140–160 at the edge of the area. A fit of the
+  vendor's URDF was tried first and dropped: many parameter sets matched the
+  grasps to 3 mm but disagreed on grasp height by 30 cm.
+- **Safety layer** ([agent/robot.py](agent/robot.py)):
+  - Claude can only run `./r park | look | hover | wrist | descend | grip | lift | front | place | state`,
+    and each command prints one line of JSON.
+  - Targets are clipped to the joint ranges seen in the demos.
+  - Joint-space moves are capped at 400 counts/s, 200 when descending.
+  - Boxes outside the taught area are refused.
+  - The order hover → descend → lift → place is enforced.
+  - The gripper squeezes only 40 counts past contact.
+- **Procedure** ([agent/CLAUDE.md](agent/CLAUDE.md)):
+  1. Park, look, and check that the outline is on the box.
+  2. Hover, take a wrist photo, and check for visible table between each
+     finger and the box.
+  3. Descend, close, and check that the gripper is holding.
+  4. Lift, take a stand photo, place, and look again.
+
+  Up to three attempts. On any error the agent stops and reports.
+
+It was evaluated on set 2 with rules fixed beforehand (Nov 26–28,
+[results/agent_trials.csv](results/agent_trials.csv)). A trial succeeds only if
+the box ends in the bin, nobody touched it and the agent never stopped to ask.
+The agent's own retries count. A refusal or a stop is a failure. Confirming
+each moving command does not count as help.
+
+| Set 2 | Agent (Nov 26–28) | ACT, 102 demos (Nov 22) | π0.5, RTC (Nov 22) |
+|---|---|---|---|
+| Box in the bin | 11/20 | 13/20 | 13/20 |
+
+The sessions were days apart and not interleaved, so read this table for
+failure modes, not for a ranking. Placement by placement, the agent alone
+succeeded 3 times and ACT alone 5; against RTC it was 2 and 4.
+
+- **Every success came on the first attempt**, 75–98 s each (median 83 s,
+  mostly Claude reading images). The box was lifted 12 times and scored in the
+  bin 11 times; the twelfth is the operator's call below.
+- **Eight of the nine failures came before the grasp:**
+  - 3 failed the wrist check: the box was off-centre with a finger over its
+    edge, where descending can flip it, and a retry goes to the same spot.
+  - 1 was refused as outside the taught area.
+  - 1 had a wrist image too dark to judge (box beside the base, in the arm's
+    shadow).
+  - 1 had the shoulder 94 counts short of its target after the arm had held
+    torque for about 13 h. Descend refused; a power cycle fixed it.
+  - 1 had the box white face up, and segmentation looks for the blue print.
+  - 1 had too few markers detected in the frame.
+  - The ninth was scored a failure by the operator although the agent's run
+    looked normal: holding after close and lift, and the table empty after
+    place. No reason was recorded.
+- **Smooth because it is open loop.** Each move is a straight line in joint
+  space, planned once. That is also the weakness: the agent cannot correct an
+  off-centre box, and it works only for this box, these markers and this
+  table.
+
 ## How it works
 
 ```
@@ -233,7 +362,10 @@ leader arm ── teleoperation, 15 Hz ──▶ follower arm      stand camera 
 | [scripts/find_hands.py](scripts/find_hands.py) | Flags trials where something crossed the operator's edges of the frame, for checking by eye |
 | [scripts/placement_coverage.py](scripts/placement_coverage.py) | Grasp position and orientation per trial, against the training demos |
 | [scripts/export_results.py](scripts/export_results.py), [scripts/make_figures.py](scripts/make_figures.py), [scripts/make_demo.py](scripts/make_demo.py) | Result tables, figures, demo video and GIF |
-| [results/](results/) | Every scored trial, the frame intervals, the grasp positions, the failure labels and the operator interventions behind the numbers above |
+| [scripts/wrist_check.py](scripts/wrist_check.py) | Wrist roll tests: torque off and turned by hand, and stepped under torque |
+| [scripts/voice.py](scripts/voice.py) | Spoken prompts (Piper) with a desktop notification |
+| [agent/](agent/) | The scripted pick-and-place: robot commands and safety layer (`robot.py`), vision, the taught grasp table (`calibration/`), the procedure Claude follows (`CLAUDE.md`) and the evaluation helper |
+| [results/](results/) | Every scored trial (policies in `trials.csv`, the agent in `agent_trials.csv`), the frame intervals, the grasp positions, the failure labels and the operator interventions behind the numbers above |
 | [docs/report.md](docs/report.md) | Full write-up |
 | [docs/roadmap.md](docs/roadmap.md) | Plan and day-by-day log, including dead ends (Chinese) |
 | [docs/recording_guide.md](docs/recording_guide.md) | Recording procedure (Chinese) |
@@ -268,6 +400,16 @@ $V scripts/eval_stages.py act102_100k_r2 pi05_12k_rtc_r2 --cut 25
 $V scripts/failure_review.py act102_100k_r2 pi05_12k_rtc_r2
 $V scripts/export_results.py
 python scripts/make_figures.py
+```
+
+The agent runs from its own folder. `agent/r` calls `robot.py` with the vendor
+LeRobot venv, so edit the path in it first. Claude Code picks up
+`agent/CLAUDE.md` there:
+
+```bash
+cd agent
+./r park && ./r look        # single commands, each prints one JSON line
+claude                      # then ask: 把药盒放进收纳盒 ("put the medicine box in the bin")
 ```
 
 `ACCELERATE_MIXED_PRECISION` is set because in this LeRobot version
@@ -316,3 +458,13 @@ holding its position.
   one action at each chunk switch.
 - ACT and π0.5 predict chunks of different lengths (30 and 50); both re-plan
   about every 30 steps.
+- **The retrained models were only half evaluated.** π0.5 v3 was compared
+  with the old π0.5, but the planned ACT v3 against π0.5 v3 session was not
+  run. The wrist limit was never removed, so it is also in all the training
+  data.
+- **The agent is scripted, not autonomous.** Claude Code asked for
+  confirmation before every moving command, and the operator stayed by the
+  arm. Its grasp poses are fitted from 20 taught examples, so it works for
+  this box, table and marker layout only, and less accurately near the edge of
+  the area. Nothing corrects the grasp in closed loop. It was evaluated once on
+  20 placements, days after the policies.
