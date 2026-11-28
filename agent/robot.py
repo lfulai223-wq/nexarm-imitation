@@ -4,10 +4,12 @@
     V=~/nexarm-teleop-latency/vendor-nexarm/finsh/.venv/bin/python
     $V agent/robot.py park            # 手臂移到收纳盒上方，让出起点区（看图前先做）
     $V agent/robot.py look            # 支架相机找药盒：中心、朝向、是否在可抓范围；存图
-    $V agent/robot.py hover           # 移到上一次 look 找到的药盒正上方约 5 cm，夹爪张开、手腕对准
+    $V agent/robot.py hover           # 移到上一次 look 找到的药盒正上方约 5 cm，夹爪张开、手腕对准（一条平滑轨迹，v3）
     $V agent/robot.py wrist           # 手臂相机拍一张，另存一张画了标尺的（读药盒左右边缘在标尺上的位置）
     $V agent/robot.py align L R       # 按手腕照片标尺上读到的药盒左右边缘，横向挪正（闭环：再拍、再读、再 align）
     $V agent/robot.py nudge DX DY     # 目标点在基准画面里挪 DX、DY 像素（约 2–3 mm/像素）再回到上方
+    $V agent/robot.py pick            # 从上方下到夹取高度并合爪；没夹到就张开、回到上方（v3，代替 descend + grip close）
+    $V agent/robot.py carry           # 夹着药盒直接平滑送进收纳盒、张开、回 park；离桌约 2 cm 和途中实时看夹爪读数，没夹住就停下回 park（v3）
     $V agent/robot.py descend         # 从上方下到夹取高度（慢）
     $V agent/robot.py grip close|open # 合上（碰到药盒后只多压 40 计数）/ 张开
     $V agent/robot.py lift            # 回到上方
@@ -17,7 +19,8 @@
 
 安全层（Claude 只能调这些命令，不能直接发关节角）：
   - 每个目标先夹到 LIMITS 里（示范数据里各关节 0.5%–99.5% 的范围再收 50 计数；手腕两个关节不超过中心 ±1030，避开卡住区）；
-  - 关节空间直线插值，最快 VMAX 计数/秒（约 35°/秒），下降时更慢；
+  - 关节空间直线插值，最快 VMAX 计数/秒（约 35°/秒），下降时更慢；hover、pick、carry 用 traj.py：同样的途经点，拐角圆滑过渡、
+    按速度和加速度上限分配时间，中途不停（和原来折线最多差约 12 计数）；
   - 药盒不在手教点覆盖的范围里就拒绝 hover；
   - 运动中 Ctrl+C：停在当前位置、保持力矩。
 状态（当前目标点、微调量）存在 outputs/agent_runs/state.json。
@@ -38,6 +41,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "agent"))
+import traj  # noqa: E402
 import vision  # noqa: E402
 from check_setup import CAMERAS, apply_exposure  # noqa: E402
 from grasp_map import GRIP_OPEN, GraspMap, load  # noqa: E402
@@ -81,9 +85,14 @@ ALIGN_CAL = ROOT / "agent" / "calibration" / "wrist_align.json"
 # 药盒中心横向偏 1 个基准像素，手腕画面里偏多少像素（带符号，按夹爪分支归一）；第一次上机前是估计值：
 # 药盒宽在基准画面约 23 像素、在手腕画面约 240 像素 → 约 10。符号未知，第一次 align 之后按实测更新。
 ALIGN_GAIN0 = 10.0
+# 平滑轨迹（v3，2026-11-28）：加速度上限；离线在 20 个手教位置上比较，carry 由 5.8 秒降到 4.2 秒（中位数），和原折线最多差约 12 计数
+AMAX = 800.0
+CHECK_UP = 0.4      # carry 先抬 0.4 个 UP（约 2 cm）再判断夹没夹住
+RIM_UP = 0.3        # 收纳盒边沿前的途经点（CARRY_PRE）再抬 0.3 个 UP，给拐角圆滑和药盒下垂留余量
+DROP_CYCLES = 3     # 途中连续这么多个周期判定没夹着，才算掉了
 # 会动的命令开始前用语音报一句（女声 + 桌面通知），让人知道机械臂要动了
 SPOKEN = {"park": "移到收纳盒那边", "look": "拍照找药盒", "hover": "移到药盒上方", "nudge": "微调位置", "align": "对正",
-          "descend": "下降", "grip close": "合上夹爪", "grip open": "张开夹爪", "lift": "抬起", "place": "送进收纳盒"}
+          "descend": "下降", "pick": "下降夹取", "carry": "送进收纳盒", "grip close": "合上夹爪", "grip open": "张开夹爪", "lift": "抬起", "place": "送进收纳盒"}
 
 
 LOG = RUNS / "log.jsonl"
@@ -154,6 +163,34 @@ class Arm:
             raise
         time.sleep(0.4)
         return self.read()
+
+    def follow(self, q: np.ndarray, monitor=None) -> tuple[list[int], int | None]:
+        """按 traj.RATE 依次下发 q 的每一行（先夹到 LIMITS）。monitor(i, 读数) 返回 True 就在当前位置停下。
+        返回 (最后读数, 停下时的行号或 None)。有 monitor 时每个周期读一次从臂（约 5 ms）。"""
+        q = np.clip(np.asarray(q, float), LIMITS[:, 0], LIMITS[:, 1])
+        t0 = time.perf_counter()
+        try:
+            for i, row in enumerate(q):
+                c = [int(round(v)) for v in row]
+                self.port.write_positions(c)
+                self.cmd = c
+                if monitor is not None:
+                    try:
+                        p = self.port.read_positions(timeout_s=0.015).positions
+                    except TimeoutError:
+                        p = None
+                    if p is not None and monitor(i, p):
+                        hold = self.read()
+                        self.port.write_positions([*hold[:5], c[5]])
+                        self.cmd = [*hold[:5], c[5]]
+                        return hold, i
+                time.sleep(max(0.0, t0 + (i + 1) / traj.RATE - time.perf_counter()))
+        except KeyboardInterrupt:
+            p = self.read()
+            self.port.write_positions(p)
+            raise
+        time.sleep(0.2)
+        return self.read(), None
 
     def close(self) -> None:
         self.port.close()
@@ -264,15 +301,22 @@ def cmd_hover(_args) -> None:
     hover, _, xy = _target_poses(st)
     arm = Arm()
     try:
-        cur = arm.read()
-        if st.get("phase") == "grasp":  # 刚在桌面高度：原地抬回上方（手教的上方就在夹取点正上方）
-            arm.move([*hover[:5], cur[5]], VSLOW)
+        cur = arm.cmd
+        phase = st.get("phase")
+        if phase == "grasp":  # 刚在桌面高度：原地竖直抬回上方（手教的上方就在夹取点正上方）
+            wp, sc = [cur, [*hover[:5], cur[5]]], [0.5]
         else:
-            leave_table(arm, st.get("phase"))
-            arm.move(raised(hover))  # 在高处平移到目标正上方
-        p = arm.move(hover, VSLOW)  # 竖直下到上方
+            # 一条平滑轨迹：（在桌面附近就先原地竖直抬高）→ 高处平移到目标正上方 → 竖直下到上方
+            wp, sc = [cur], []
+            if phase == "hover":
+                wp.append(raised(cur))
+                sc.append(0.5)
+            wp += [raised(hover), hover]
+            sc += [1.0, 0.5]
+        _, qs = traj.plan(wp, VMAX, AMAX, seg_scale=sc)
+        p, _ = arm.follow(qs)
         set_phase("hover")
-        out(ok=True, at="hover", target_ref=xy.round(1).tolist(), joints=p)
+        out(ok=True, at="hover", target_ref=xy.round(1).tolist(), joints=p, seconds=round(len(qs) / traj.RATE, 1))
     finally:
         arm.close()
 
@@ -361,6 +405,161 @@ def cmd_lift(_args) -> None:
         set_phase("hover")
         out(ok=True, at="hover", joints=p, holding=holding(p, arm.cmd[5]))
     finally:
+        arm.close()
+
+
+def _close_gripper(arm: "Arm") -> tuple[list[int], int]:
+    """慢慢合爪：指令每 20 ms 加 15，读数跟不上（被药盒顶住）就停，只比读数多压 SQUEEZE。返回 (读数, 最终指令)。"""
+    cur = arm.read()
+    c = cur[5]
+    while c < GRIP_MAX:
+        c += 15
+        arm.port.write_positions([*cur[:5], c])
+        time.sleep(0.02)
+        r = arm.read()[5]
+        if c - r > 80:
+            break
+    r = arm.read()[5]
+    final = min(c, r + SQUEEZE) if c - r > 80 else c
+    arm.port.write_positions([*cur[:5], final])
+    arm.cmd = [*cur[:5], final]
+    time.sleep(0.4)
+    return arm.read(), final
+
+
+def cmd_pick(_args) -> None:
+    """下降 + 合爪（v3）。没夹到就张开、竖直回到上方，Claude 按流程重新 look。"""
+    st = load_state()
+    if "target" not in st:
+        return out(ok=False, error="还没有目标，先 look")
+    hover, grasp, _ = _target_poses(st)
+    arm = Arm()
+    try:
+        cur = arm.read()
+        if st.get("phase") != "hover" or max(abs(cur[i] - hover[i]) for i in range(5)) > 60:
+            return out(ok=False, error="不在这个目标的上方，先 hover", joints=cur)
+        _, qs = traj.plan([arm.cmd, [*grasp[:5], arm.cmd[5]]], VSLOW, AMAX)
+        arm.follow(qs)
+        set_phase("grasp")
+        p, final = _close_gripper(arm)
+        st = load_state()
+        st["grip_cmd"] = int(final)
+        save_state(st)
+        if holding(p, final):
+            return out(ok=True, at="grasp", holding=True, gripper=p[5], command=final)
+        # 没夹到：张开、竖直回到上方
+        arm.move([*p[:5], GRIP_OPEN], 800)
+        st = load_state()
+        st.pop("grip_cmd", None)
+        save_state(st)
+        _, qs = traj.plan([arm.cmd, hover], VSLOW, AMAX)
+        p2, _ = arm.follow(qs)
+        set_phase("hover")
+        out(ok=True, at="hover", holding=False, gripper=p[5], command=final, joints=p2)
+    finally:
+        arm.close()
+
+
+class _WristRecorder:
+    """carry 途中在后台读手腕相机，按需存下当前帧（留档给 Claude 事后看，不参与实时判断）。"""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.frame = None
+        self.stop = False
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
+
+    def _run(self) -> None:
+        cam = CAMERAS["wrist"]
+        apply_exposure(cam)
+        cap = cv2.VideoCapture(cam["path"], cv2.CAP_V4L2)
+        if not cap.isOpened():
+            return
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*cam["fourcc"]))
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, cam["w"])
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cam["h"])
+        while not self.stop:
+            ok, f = cap.read()
+            if ok:
+                self.frame = f
+        cap.release()
+
+    def save(self, tag: str) -> str | None:
+        return save_img(self.frame, tag) if self.frame is not None else None
+
+    def close(self) -> None:
+        self.stop = True
+        self.t.join(timeout=1.0)
+
+
+def cmd_carry(args) -> None:
+    """夹着药盒直接送进收纳盒（v3）：一条平滑轨迹 夹取点 → 离桌约 2 cm（检查点）→ 平移高度 → CARRY_MID → CARRY_PRE（再抬 RIM_UP）→ RELEASE，
+    张开、回 park。过检查点时夹爪读数不像夹着东西，或者途中连续 DROP_CYCLES 个周期不像夹着，就当场停下、张开、回 park，报 placed: false。"""
+    st = load_state()
+    dry = getattr(args, "dry", False)
+    if dry:  # 空跑：不夹东西、不看夹爪，只走路线（上机前用支架相机看会不会刮到收纳盒边沿）
+        if st.get("phase") not in ("grasp", "hover") or "grip_cmd" in st:
+            return out(ok=False, error="空跑要夹爪空着、在上方或夹取高度")
+    elif st.get("phase") != "grasp" or "grip_cmd" not in st:
+        return out(ok=False, error="先 pick 夹住药盒再 carry")
+    hover, grasp, _ = _target_poses(st)
+    arm = Arm()
+    rec = _WristRecorder()
+    try:
+        cur = arm.read()
+        g, w = arm.cmd[5], cur[4]
+        G = np.array([*cur[:5], g], float)
+        chk = G + CHECK_UP * UP
+        hi = np.array([*raised(hover)[:5], g], float)
+        mid = np.array([*CARRY_MID, w, g], float)
+        pre = np.array([*CARRY_PRE, w, g], float) + RIM_UP * UP
+        rel = np.array([*RELEASE, w, g], float)
+        path_pts = [G, chk, hi, mid, pre, rel]
+        ts, qs = traj.plan(path_pts, VMAX, AMAX, seg_scale=[0.5, 0.5, 1.0, 1.0, 0.5])
+        # 检查点在轨迹里的行号：离 chk 最近的那一行
+        i_chk = int(np.argmin(np.abs(qs[:, :5] - chk[:5]).max(1)))
+        state = dict(bad=0, why=None, chk_img=None)
+
+        def monitor(i: int, p) -> bool:
+            if i == i_chk:
+                state["chk_img"] = rec.save("carry_check")
+            if i < i_chk:
+                return False
+            if holding(p, g):
+                state["bad"] = 0
+                return False
+            state["bad"] += 1
+            if i <= i_chk + DROP_CYCLES or state["bad"] >= DROP_CYCLES:
+                state["why"] = "离桌约 2 cm 时夹爪没夹着东西" if i <= i_chk + DROP_CYCLES else "运输途中药盒掉了"
+                return True
+            return False
+
+        p, stopped = arm.follow(qs, None if dry else monitor)
+        if stopped is not None:
+            img = rec.save("carry_stop")
+            arm.move([*p[:5], GRIP_OPEN], 800)
+            st = load_state()
+            st.pop("grip_cmd", None)
+            save_state(st)
+            _, back = traj.plan([arm.cmd, raised(arm.cmd), PARK], VMAX, AMAX, seg_scale=[0.5, 1.0])
+            p2, _ = arm.follow(back)
+            set_phase("park")
+            return out(ok=True, placed=False, reason=state["why"], gripper=p[5], command=g, check_image=state["chk_img"],
+                       stop_image=img, joints=p2)
+        mid_img = rec.save("carry_release")
+        arm.move([*rel[:5], GRIP_OPEN], 800)
+        st = load_state()
+        st.pop("grip_cmd", None)
+        save_state(st)
+        _, back = traj.plan([arm.cmd, PARK], VMAX, AMAX)
+        p2, _ = arm.follow(back)
+        set_phase("park")
+        out(ok=True, placed=True, at="park", seconds=round(len(qs) / traj.RATE, 1), check_image=state["chk_img"],
+            release_image=mid_img, joints=p2)
+    finally:
+        rec.close()
         arm.close()
 
 
@@ -522,8 +721,11 @@ def cmd_front(_args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("park", "look", "hover", "descend", "lift", "place", "state", "wrist", "front"):
-        sub.add_parser(name).add_argument("--quiet", action="store_true", help="不播报")
+    for name in ("park", "look", "hover", "descend", "lift", "place", "state", "wrist", "front", "pick", "carry"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--quiet", action="store_true", help="不播报")
+        if name == "carry":
+            sp.add_argument("--dry", action="store_true", help="空跑路线：夹爪空着、不判断夹没夹住")
     al = sub.add_parser("align")
     al.add_argument("--quiet", action="store_true")
     al.add_argument("left", type=float)

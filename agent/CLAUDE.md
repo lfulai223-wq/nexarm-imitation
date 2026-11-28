@@ -25,6 +25,8 @@ All print one line of JSON. Image paths are absolute; open them with the Read to
 | `./r hover` | moves above the last box found by `look`, about 5 cm up, gripper open, wrist aligned | — |
 | `./r wrist` | wrist camera photo; `image` has a ruler drawn on it, `raw` is the plain photo | Read `image`: see "Reading the wrist ruler" below |
 | `./r align L R` | moves the gripper across the box so the box is centred between the fingers. `L`, `R` are the box's left and right edges read on the ruler | `aligned: true` means no move was needed; after a move, run `./r wrist` again and read again |
+| `./r pick` | from hover down to grasp height and close: `holding`. If not holding it opens and goes back up to hover | `holding` must be true |
+| `./r carry` | with the box held, one smooth move into the bin, release, back to park. Watches the gripper reading on the way: if the box is not held 2 cm above the table or drops later, it stops, opens and parks: `placed: false`, `reason` | `placed` must be true |
 | `./r descend` | from hover down to grasp height (refused if not at hover) | — |
 | `./r grip close` | closes until it touches the box: `holding` | `holding` must be true |
 | `./r grip open` | opens the gripper | — |
@@ -51,15 +53,18 @@ All print one line of JSON. Image paths are absolute; open them with the Read to
      with the right finger's inner edge near 490; on descent that finger landed on the box edge and flipped it onto its
      narrow side. In the 20-placement test (Nov 26–28) three boxes were off-centre like this; before `align` existed the
      agent could only stop.
-4. `./r descend`, then `./r grip close`.
-   - `holding: false` → `./r grip open`, then go to step 7.
-5. `./r lift`, then `./r front` and Read it.
-   - `holding: false`, or the box is still lying on the table → `./r grip open`, then go to step 7.
-6. `./r place`, then `./r look`. `found: false` and the box visible in the bin in the image means success. Tell the user.
+4. `./r pick`.
+   - `holding: false` → it is already back at hover with the gripper open; go to step 7.
+5. `./r carry`.
+   - `placed: false` → it has already opened and parked; tell the user the `reason` in one line and go to step 7.
+6. `./r look`. `found: false` and the box visible in the bin in the image means success. Tell the user.
 7. Retry: `./r park`, then start again from step 2. At most 2 retries (3 attempts in total). After the third failure,
    stop and tell the user what went wrong at each attempt.
 
 At the end, report in one or two sentences: success or not, how many attempts, and where it failed if it did.
+
+(The older step-by-step commands `descend`, `grip close`, `lift`, `front`, `place` still work, but the procedure no longer uses
+them: `carry` checks the grip from the gripper reading while moving, so there is no separate lift-and-photo check.)
 
 ## Reading the wrist ruler
 
