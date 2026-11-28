@@ -21,9 +21,10 @@ All print one line of JSON. Image paths are absolute; open them with the Read to
 |---|---|---|
 | `./r state` | joint readings, `gripper_open` | — |
 | `./r park` | arm goes over the bin, out of the camera's view of the start area | — |
-| `./r look` | stand camera finds the box: `found`, `center_ref`, `angle_deg`, `reachable`, `image` | Read `image`: the green outline must be on the medicine box (white box with blue print), not on paper or the arm |
+| `./r look` | stand camera finds the box: `found`, `center_ref`, `angle_deg`, `reachable`, `image`. Retakes up to 3 photos if a marker is missed | Read `image`: the green outline must be on the medicine box (white box with blue print), not on paper or the arm |
 | `./r hover` | moves above the last box found by `look`, about 5 cm up, gripper open, wrist aligned | — |
-| `./r wrist` | wrist camera photo | Read it: the box should be between the two black fingers, roughly centered, its long side running between the fingers |
+| `./r wrist` | wrist camera photo; `image` has a ruler drawn on it, `raw` is the plain photo | Read `image`: see "Reading the wrist ruler" below |
+| `./r align L R` | moves the gripper across the box so the box is centred between the fingers. `L`, `R` are the box's left and right edges read on the ruler | `aligned: true` means no move was needed; after a move, run `./r wrist` again and read again |
 | `./r descend` | from hover down to grasp height (refused if not at hover) | — |
 | `./r grip close` | closes until it touches the box: `holding` | `holding` must be true |
 | `./r grip open` | opens the gripper | — |
@@ -38,15 +39,18 @@ All print one line of JSON. Image paths are absolute; open them with the Read to
 2. `./r look`, then Read the image.
    - `found: false` → tell the user you cannot see the box and ask them to place it between the four markers. Stop.
    - `reachable: false` → ask the user to move the box toward the middle of the markers. Stop.
-3. `./r hover`, then `./r wrist` and Read it. If the box is clearly not between the fingers (more than about a quarter of
-   the image off center, or turned across the fingers), go to step 7 instead of grasping.
-   - Also check both edges: between the inner edge of each black finger and the box's long edge on that side there must
-     be visible table. If either finger overlaps the box edge, or the box edge touches the finger, do not descend: tell
-     the user which side is too tight, ask them to move the box a little toward the middle and lay it straight, and stop.
-     Retrying does not help here, because `hover` goes to the same spot for the same box position.
+3. `./r hover`, then `./r wrist` and Read `image`.
+   - If the box does not reach the yellow ruler line (it lies above or below it), or it is turned across the fingers,
+     go to step 7 instead of grasping.
+   - Otherwise read where the box's left and right long edges cross the yellow line (see below) and run
+     `./r align L R`. If it says `aligned: true`, go to step 4. If it moved, run `./r wrist` again, read the new edges and
+     run `./r align L R` again. At most 4 align calls per box.
+   - If `align` prints `ok: false` (box too wide, too many calls, would move too far), or after the last align the table
+     is still not visible between each finger and the box edge, do not descend: tell the user what you saw and stop.
      Why: the box's wide face is almost as wide as the open gripper. On 2026-11-26 the box spanned about x 240–490
      with the right finger's inner edge near 490; on descent that finger landed on the box edge and flipped it onto its
-     narrow side. The successful grasp that day spanned about x 265–470, with clear table on both sides.
+     narrow side. In the 20-placement test (Nov 26–28) three boxes were off-centre like this; before `align` existed the
+     agent could only stop.
 4. `./r descend`, then `./r grip close`.
    - `holding: false` → `./r grip open`, then go to step 7.
 5. `./r lift`, then `./r front` and Read it.
@@ -56,6 +60,20 @@ All print one line of JSON. Image paths are absolute; open them with the Read to
    stop and tell the user what went wrong at each attempt.
 
 At the end, report in one or two sentences: success or not, how many attempts, and where it failed if it did.
+
+## Reading the wrist ruler
+
+The yellow horizontal line is the ruler, with a tick every 10 px and a number every 50 px. The two yellow dots on it are
+the inner edges of the open fingers (x ≈ 204 and 498), and the short cyan vertical line is the middle between them
+(x ≈ 351), where the box's centre should be.
+
+- Read where the box's left long edge and right long edge cross the yellow line, to the nearest 10 px. The edge is
+  where the box (white border, blue print, or the red end) meets the table or a shadow. Use the white border, not the
+  printed blue area inside it.
+- If an edge is hidden under a finger, read the finger's dot position for that edge (the box is then at least that far
+  out); `align` will move it.
+- If you cannot tell where an edge is (image too dark, box blurred), do not guess: stop and tell the user.
+- Report the two numbers you read in your reply, so the user can check them against the image.
 
 ## Background (for judging images)
 

@@ -36,13 +36,23 @@ def marker_corners(frame: np.ndarray, upscale: int = 3) -> dict[int, np.ndarray]
     return {int(i): c.reshape(4, 2) / upscale for i, c in zip(ids.ravel(), corners)}
 
 
-def markers(frame: np.ndarray) -> dict[int, np.ndarray]:
-    return {i: c.mean(0) for i, c in marker_corners(frame).items()}
+def marker_corners_full(big: np.ndarray) -> dict[int, np.ndarray]:
+    """在 1920×1080 原图上认码，角点换算到 640×360。
+    2026-11-28：缩到 640×360 再放大 3 倍认，远处的 1 号码（收纳盒前）常认不出：第 15 次因此把药盒挖掉、第 20 次因此报码不够。"""
+    corners, ids, _ = _DET.detectMarkers(cv2.cvtColor(big, cv2.COLOR_BGR2GRAY))
+    if ids is None:
+        return {}
+    k = W / big.shape[1]
+    return {int(i): c.reshape(4, 2) * k for i, c in zip(ids.ravel(), corners) if int(i) in REF}
 
 
-def to_ref(frame: np.ndarray) -> np.ndarray | None:
+def markers(frame: np.ndarray, corners: dict | None = None) -> dict[int, np.ndarray]:
+    return {i: c.mean(0) for i, c in (marker_corners(frame) if corners is None else corners).items()}
+
+
+def to_ref(frame: np.ndarray, corners: dict | None = None) -> np.ndarray | None:
     """输入画面像素 → 基准画面像素的 2×3 仿射矩阵；认出的基准码少于 3 个时返回 None。"""
-    m = markers(frame)
+    m = markers(frame, corners)
     common = [i for i in REF if i in m]
     if len(common) < 3:
         return None
@@ -59,25 +69,34 @@ def area_polygon(A_inv: np.ndarray | None = None) -> np.ndarray:
     return pts if A_inv is None else np.array([apply(A_inv, p) for p in pts])
 
 
-def find_box(frame: np.ndarray) -> dict | None:
-    """药盒在输入画面里的中心、长边方向（度，0 = 画面水平）、面积；找不到返回 None。"""
+def find_box(frame: np.ndarray, corners: dict | None = None) -> dict | None:
+    """药盒在输入画面里的中心、长边方向（度，0 = 画面水平）、面积；找不到返回 None。
+    corners：已经认好的码角点（640×360 像素），不给就在 frame 上认。"""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     mask = ((hsv[..., 1] < SAT_MAX) & (hsv[..., 2] > VAL_MIN)).astype(np.uint8) * 255
-    A = to_ref(frame)
+    A = to_ref(frame, corners)
     roi = np.zeros_like(mask)
     poly = area_polygon(None if A is None else cv2.invertAffineTransform(A))
     cv2.fillPoly(roi, [poly.astype(np.int32)], 255)
     mask &= roi
-    found = marker_corners(frame)
+    found = marker_corners(frame) if corners is None else corners
     for c in found.values():
         m = c.mean(0)
         cv2.fillPoly(mask, [(m + (c - m) * PAPER_SCALE).astype(np.int32)], 0)
     if A is not None:  # 被挡住、没认出来的码，它的白纸也挖掉（按基准位置和已认出码的大小）
+        # 2026-11-28：原来挖半径 0.75 × 2.3 × 边长的圆（约 50 像素），比白纸大一圈，第 15 次把挨着 1 号码的药盒整个挖掉了；
+        # 改成和白纸一样大的正方形（方向取已认出码的平均）
         side = np.mean([np.linalg.norm(c[0] - c[1]) for c in found.values()]) if found else 30.0
+        d = np.mean([c[1] - c[0] for c in found.values()], 0) if found else np.array([side, 0.0])
+        u = d / np.linalg.norm(d)
+        v = np.array([-u[1], u[0]])
+        h = side * PAPER_SCALE / 2
         A_inv = cv2.invertAffineTransform(A)
         for i, r in REF.items():
             if i not in found:
-                cv2.circle(mask, tuple(int(x) for x in apply(A_inv, r)), int(side * PAPER_SCALE * 0.75), 0, -1)
+                m = apply(A_inv, r)
+                sq = np.array([m + h * (sx * u + sy * v) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+                cv2.fillPoly(mask, [sq.astype(np.int32)], 0)
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     cs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)

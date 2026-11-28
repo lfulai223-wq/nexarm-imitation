@@ -711,7 +711,7 @@ where the agent had stopped, and the tool overrode it to F. No code changed duri
 | Refused: outside the taught area | 1 |
 | Wrist image too dark to judge | 1 |
 | Shoulder short of target, descend refused | 1 |
-| Box not found (white face up) | 1 |
+| Box not found (a missed marker's mask covered it) | 1 |
 | Too few markers detected | 1 |
 
 - **Successes.** Each took 75–98 s from the operator's key to the end, median

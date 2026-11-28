@@ -5,7 +5,8 @@
     $V agent/robot.py park            # 手臂移到收纳盒上方，让出起点区（看图前先做）
     $V agent/robot.py look            # 支架相机找药盒：中心、朝向、是否在可抓范围；存图
     $V agent/robot.py hover           # 移到上一次 look 找到的药盒正上方约 5 cm，夹爪张开、手腕对准
-    $V agent/robot.py wrist           # 手臂相机拍一张（看药盒是否在夹爪正下方）
+    $V agent/robot.py wrist           # 手臂相机拍一张，另存一张画了标尺的（读药盒左右边缘在标尺上的位置）
+    $V agent/robot.py align L R       # 按手腕照片标尺上读到的药盒左右边缘，横向挪正（闭环：再拍、再读、再 align）
     $V agent/robot.py nudge DX DY     # 目标点在基准画面里挪 DX、DY 像素（约 2–3 mm/像素）再回到上方
     $V agent/robot.py descend         # 从上方下到夹取高度（慢）
     $V agent/robot.py grip close|open # 合上（碰到药盒后只多压 40 计数）/ 张开
@@ -65,8 +66,23 @@ GRIP_MAX = 2100  # 合爪时指令最多到这里
 # 夹药盒宽面 1838、窄面（药盒被顶翻后）2033，指令 − 读数 40 / 69。原来的门槛 2040 离窄面只差 7。
 HOLD_MAX = 2080
 SQUEEZE = 40
+# 手腕相机标尺（2026-11-28）。夹爪张开时两指在手腕画面里位置固定，内沿从 31 张照片的暗像素频率图量出：
+# 左指 x ≈ 190 + 0.16 (y − 240)，右指 x ≈ 507 − 0.095 (y − 240)。在 RULER_Y 这一行读药盒左右边缘。
+RULER_Y = 330
+FINGER_L = round(190 + 0.16 * (RULER_Y - 240))   # 204
+FINGER_R = round(507 - 0.095 * (RULER_Y - 240))  # 498
+GRIP_CX = (FINGER_L + FINGER_R) / 2              # 351：两指中线，药盒中心要对到这里
+ALIGN_TOL = 12      # 中心偏差（手腕像素）在这以内、两边余量够，就不用挪
+MIN_GAP = 15        # 每根手指内沿到药盒边缘至少这么多手腕像素（看得到桌面）
+ALIGN_STEP_MAX = 8  # 每次 align 在基准画面里最多挪这么多像素（约 1 cm）
+ALIGN_TOTAL_MAX = 20
+ALIGN_CALLS_MAX = 4
+ALIGN_CAL = ROOT / "agent" / "calibration" / "wrist_align.json"
+# 药盒中心横向偏 1 个基准像素，手腕画面里偏多少像素（带符号，按夹爪分支归一）；第一次上机前是估计值：
+# 药盒宽在基准画面约 23 像素、在手腕画面约 240 像素 → 约 10。符号未知，第一次 align 之后按实测更新。
+ALIGN_GAIN0 = 10.0
 # 会动的命令开始前用语音报一句（女声 + 桌面通知），让人知道机械臂要动了
-SPOKEN = {"park": "移到收纳盒那边", "look": "拍照找药盒", "hover": "移到药盒上方", "nudge": "微调位置",
+SPOKEN = {"park": "移到收纳盒那边", "look": "拍照找药盒", "hover": "移到药盒上方", "nudge": "微调位置", "align": "对正",
           "descend": "下降", "grip close": "合上夹爪", "grip open": "张开夹爪", "lift": "抬起", "place": "送进收纳盒"}
 
 
@@ -170,11 +186,21 @@ def save_img(img: np.ndarray, tag: str) -> str:
 
 
 def cmd_look(_args) -> None:
-    big = snap("front", (1920, 1080))
-    if big is None:
-        return out(ok=False, error="支架相机打不开")
+    # 码在 1920×1080 原图上认；认出的基准码不到 4 个就重拍，最多拍 3 张，用认出码最多的那张
+    # （2026-11-28：第 15、20 次都是这一帧没认出 1 号码）
+    best = None
+    for k in range(3):
+        big = snap("front", (1920, 1080))
+        if big is None:
+            return out(ok=False, error="支架相机打不开")
+        corners = vision.marker_corners_full(big)
+        if best is None or len(corners) > len(best[1]):
+            best = (big, corners, k + 1)
+        if len(corners) >= 4:
+            break
+    big, corners, shots = best
     small = cv2.resize(big, (vision.W, vision.H), interpolation=cv2.INTER_AREA)
-    b, A = vision.find_box(small), vision.to_ref(small)
+    b, A = vision.find_box(small, corners), vision.to_ref(small, corners)
     over = small.copy()
     poly = vision.area_polygon(None if A is None else cv2.invertAffineTransform(A)).astype(np.int32)
     cv2.polylines(over, [poly], True, (255, 0, 255), 1)
@@ -182,7 +208,7 @@ def cmd_look(_args) -> None:
         cv2.drawContours(over, [b["contour"]], -1, (0, 255, 0), 2)
     img = save_img(over, "look")
     if A is None:
-        return out(ok=False, error="认出的码少于 3 个（手臂挡住了？先 park）", image=img)
+        return out(ok=False, error="拍了 3 张，认出的码都少于 3 个（手臂挡住了？先 park）", markers=sorted(corners), image=img)
     if b is None:
         return out(ok=True, found=False, image=img)
     d = A[:, :2] @ np.array([np.cos(np.radians(b["angle"])), np.sin(np.radians(b["angle"]))])
@@ -192,9 +218,10 @@ def cmd_look(_args) -> None:
     reach = gm.inside(c)
     st = load_state()  # 保留阶段，只换目标
     st.update(target=dict(center_ref=[float(c[0]), float(c[1])], angle_ref=ang), offset=[0.0, 0.0])
+    st.pop("align", None)
     save_state(st)
     out(ok=True, found=True, center_ref=[round(float(c[0]), 1), round(float(c[1]), 1)], angle_deg=round(ang),
-        reachable=reach, image=img)
+        reachable=reach, markers=sorted(corners), shots=shots, image=img)
 
 
 def _target_poses(st: dict) -> tuple[list[int], list[int], np.ndarray]:
@@ -380,9 +407,106 @@ def cmd_state(_args) -> None:
         arm.close()
 
 
+def ruler(img: np.ndarray) -> np.ndarray:
+    """在手腕照片上画标尺：RULER_Y 一行，每 10 像素一个刻度、每 50 像素标数字；黄点是两指内沿，青线是两指中线。"""
+    o = img.copy()
+    y = RULER_Y
+    cv2.line(o, (0, y), (o.shape[1] - 1, y), (0, 255, 255), 1)
+    for x in range(0, o.shape[1], 10):
+        big = x % 50 == 0
+        cv2.line(o, (x, y - (9 if big else 4)), (x, y + (9 if big else 4)), (0, 255, 255), 1)
+        if big:
+            cv2.putText(o, str(x), (x - 12, y - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 3)
+            cv2.putText(o, str(x), (x - 12, y - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
+    for x in (FINGER_L, FINGER_R):
+        cv2.circle(o, (x, y), 5, (0, 255, 255), -1)
+    cv2.line(o, (int(GRIP_CX), y - 40), (int(GRIP_CX), y + 40), (255, 255, 0), 1)
+    return o
+
+
 def cmd_wrist(_args) -> None:
     f = snap("wrist")
-    out(ok=f is not None, image=save_img(f, "wrist") if f is not None else None)
+    if f is None:
+        return out(ok=False, error="手臂相机打不开")
+    raw = save_img(f, "wrist")
+    out(ok=True, image=save_img(ruler(f), "wrist_ruler"), raw=raw, brightness=round(float(f.mean())),
+        ruler_y=RULER_Y, finger_left=FINGER_L, finger_right=FINGER_R, center=GRIP_CX)
+
+
+def _branch(st: dict, hover: list[int]) -> int:
+    """手腕选的是哪一支（0 或 1）：同一个药盒朝向，手腕可以转 θ 或 θ ± 180°，相机跟着转半圈，画面左右会反过来。"""
+    gm = GraspMap(load())
+    base = hover[0] + gm.wrist_rel(st["target"]["angle_ref"]) * (4096 / 360)
+    return int(round((hover[4] - base) / 2048)) % 2
+
+
+def _align_gain() -> tuple[float, str]:
+    if ALIGN_CAL.exists():
+        c = json.loads(ALIGN_CAL.read_text())
+        return float(c["gain"]), f"calibration ({c.get('n', 0)} measurements)"
+    return ALIGN_GAIN0, "initial guess (sign unknown)"
+
+
+def cmd_align(args) -> None:
+    """按 Claude 在标尺上读到的药盒左右边缘（手腕像素，RULER_Y 那一行）横向挪正。
+    只沿药盒短边方向（垂直于长边）挪：药盒长边方向差一点不影响夹。挪完要再 wrist、再读、再 align，直到 aligned。
+    同一个目标的上一次 align 记在 state.json 里：这次的偏差和上次比，就实测出"挪 1 个基准像素、画面里动几个像素"，
+    符号猜错了也会在第二次自己改过来。"""
+    st = load_state()
+    if "target" not in st:
+        return out(ok=False, error="还没有目标，先 look")
+    if st.get("phase") != "hover":
+        return out(ok=False, error="align 只能在上方做，先 hover")
+    L, R = float(args.left), float(args.right)
+    if not (0 <= L < R <= 640) or R - L < 60:
+        return out(ok=False, error="左右边缘读数不对（要 0 ≤ 左 < 右 ≤ 640，宽度至少 60）")
+    e = (L + R) / 2 - GRIP_CX
+    gl, gr = L - FINGER_L, FINGER_R - R
+    if abs(e) <= ALIGN_TOL and gl >= MIN_GAP and gr >= MIN_GAP:
+        return out(ok=True, aligned=True, moved=False, error_px=round(e), gap_left=round(gl), gap_right=round(gr))
+    if R - L > FINGER_R - FINGER_L - 2 * MIN_GAP:
+        return out(ok=False, aligned=False, error="药盒比两指间距减去两边余量还宽，挪不出两边余量（药盒是不是翻成了宽面、或者斜着？）",
+                   width=round(R - L))
+    hover, _, _ = _target_poses(st)
+    k = _branch(st, hover)
+    a = np.radians(st["target"]["angle_ref"])
+    n = np.array([-np.sin(a), np.cos(a)])  # 基准画面里垂直于药盒长边的单位向量
+    tkey = [round(v, 1) for v in st["target"]["center_ref"]]
+    hist = st.get("align") if st.get("align", {}).get("target") == tkey else None
+    calls = hist["calls"] if hist else 0
+    if calls >= ALIGN_CALLS_MAX:
+        return out(ok=False, aligned=False, error=f"已经 align {calls} 次还没对正，停下", error_px=round(e))
+    g0, src = _align_gain()
+    g = g0 * (-1) ** k
+    if hist and abs(hist["step"]) > 0.5:
+        gm_ = (e - hist["e"]) / hist["step"]
+        if 3 <= abs(gm_) <= 40:  # 实测的增益（画面像素 / 基准像素）合理，就用它，并存成标定（按分支归一）
+            g, src = gm_, "measured from the last align"
+            cal = json.loads(ALIGN_CAL.read_text()) if ALIGN_CAL.exists() else {"n": 0, "history": []}
+            gk = gm_ * (-1) ** k
+            m = cal["n"]
+            cal["gain"] = gk if m == 0 or np.sign(cal.get("gain", gk)) != np.sign(gk) else (cal["gain"] * m + gk) / (m + 1)
+            cal["n"] = m + 1
+            cal["history"] = (cal.get("history", []) + [dict(time=datetime.now().isoformat(timespec="seconds"),
+                                                              gain=round(gk, 2), branch=k)])[-30:]
+            ALIGN_CAL.write_text(json.dumps(cal, ensure_ascii=False, indent=1))
+    lim = ALIGN_STEP_MAX if src != "initial guess (sign unknown)" else ALIGN_STEP_MAX / 2  # 符号还没标定时第一步走小一点
+    step = float(np.clip(-e / g, -lim, lim))
+    off = np.array(st.get("offset", [0, 0])) + step * n
+    if np.linalg.norm(off) > ALIGN_TOTAL_MAX:
+        return out(ok=False, aligned=False, error=f"累计要挪超过 {ALIGN_TOTAL_MAX} 个基准像素（约 3 cm），先重新 look", error_px=round(e))
+    st["offset"] = off.tolist()
+    st["align"] = dict(target=tkey, e=e, step=step, calls=calls + 1, branch=k)
+    save_state(st)
+    hover, _, xy = _target_poses(st)  # 不在手教覆盖范围里会在这里拒绝
+    arm = Arm()
+    try:
+        p = arm.move(hover, VSLOW)
+        out(ok=True, aligned=False, moved=True, error_px=round(e), gap_left=round(gl), gap_right=round(gr),
+            step_ref=round(step, 1), offset=[round(v, 1) for v in off], gain=round(g, 1), gain_source=src,
+            calls=calls + 1, target_ref=xy.round(1).tolist(), joints=p)
+    finally:
+        arm.close()
 
 
 def cmd_front(_args) -> None:
@@ -395,6 +519,10 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("park", "look", "hover", "descend", "lift", "place", "state", "wrist", "front"):
         sub.add_parser(name).add_argument("--quiet", action="store_true", help="不播报")
+    al = sub.add_parser("align")
+    al.add_argument("--quiet", action="store_true")
+    al.add_argument("left", type=float)
+    al.add_argument("right", type=float)
     n = sub.add_parser("nudge")
     n.add_argument("--quiet", action="store_true")
     n.add_argument("dx", type=float)

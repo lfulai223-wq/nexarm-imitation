@@ -13,7 +13,7 @@ trial,position,orientation,outcome,attempts,stage,seconds,date,note
 12,center toward top-left,vertical,fail,2,stopped,1466,2026-11-27,"First attempt off-centre (retried); second attempt refused to descend: shoulder 94 counts short of its target (limit 60) after the arm had held torque for ~13 h; fixed by a power cycle. Claude also sent grip close without waiting for the descend result (closed in the air, box untouched)"
 13,right edge middle,diagonal,success,1,ok,94,2026-11-28,"Tight margin on the right finger (~30 px), passed"
 14,center toward top-right,horizontal,success,1,ok,80,2026-11-28,Corrected on 2026-11-28: the operator confirmed pressing F by mistake; the box was in the bin. Originally scored a failure
-15,top edge middle,vertical,fail,0,not_found,54,2026-11-28,"Box placed white face up; vision segments the blue print, so look found nothing"
+15,top edge middle,vertical,fail,0,not_found,54,2026-11-28,"That frame missed marker 1 (detected on a downscaled image), and the mask that blanks a missed marker's paper (a circle larger than the paper) also blanked the box lying next to it. First recorded as 'box white face up', which was a wrong guess; corrected on 2026-11-28 after re-running the vision code on the saved image"
 16,left edge middle,diagonal,success,1,ok,86,2026-11-28,
 17,center toward bottom-right,vertical,fail,0,wrist_check,45,2026-11-28,"Box off-centre to the right; right finger over the box edge, did not descend"
 18,center toward bottom-left,diagonal,success,1,ok,86,2026-11-28,

@@ -273,7 +273,8 @@ succeeded 4 times and ACT alone 5; against RTC it was 3 and 4.
     shadow).
   - 1 had the shoulder 94 counts short of its target after the arm had held
     torque for about 13 h. Descend refused; a power cycle fixed it.
-  - 1 had the box white face up, and segmentation looks for the blue print.
+  - 1 was not found: that frame missed marker 1, and the mask that blanks a
+    missed marker's paper also blanked the box lying next to it.
   - 1 had too few markers detected in the frame.
 - **Smooth because it is open loop.** Each move is a straight line in joint
   space, planned once. That is also the weakness: the agent cannot correct an
