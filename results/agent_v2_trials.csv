@@ -1,0 +1,21 @@
+trial,position,orientation,outcome,attempts,stage,align_calls,edges_read,final_error_px,final_gaps_px,seconds,date,note
+1,top edge middle,horizontal,success,1,ok,2,255/415 -> 270/440,4,66/58,97,2026-11-28,
+2,right edge middle,vertical,success,1,ok,3,335/498 -> 300/465 -> 260/430,-6,56/68,116,2026-11-28,
+3,bottom edge middle,diagonal,success,1,ok,2,290/450 -> 280/440,9,76/58,96,2026-11-28,
+4,left edge middle,horizontal,fail,0,not_found,,,,,35,2026-11-28,"look found nothing: the box lay at the top of the area, apparently on its side (red-circle face and a blue strip visible); its white region was 39x28 px, below the 40 px length limit. Whether it was lying flat was not confirmed"
+5,center toward top-right,diagonal-mirrored,success,1,ok,2,280/455 -> 272/445,8,68/53,94,2026-11-28,
+6,right edge middle,horizontal,success,1,ok,1,265/430,-4,61/68,82,2026-11-28,
+7,center toward bottom-left,vertical,success,1,ok,1,270/440,4,66/58,74,2026-11-28,
+8,top edge middle,diagonal,success,1,ok,1,268/432,-1,64/66,81,2026-11-28,"Box placed further in than in v1 (centre 357,202 vs 391,208), so it was inside the taught area; not a code effect"
+9,center toward bottom-right,horizontal,success,1,ok,1,262/432,-4,58/66,80,2026-11-28,
+10,left edge middle,vertical,success,1,ok,2,248/420 -> 272/440,5,68/58,93,2026-11-28,
+11,bottom edge middle,horizontal,success,1,ok,2,305/485 -> 255/430,-8,51/68,101,2026-11-28,Wrist image brightness 116 (44 at this placement in v1)
+12,center toward top-left,vertical,success,1,ok,2,238/400 -> 255/425,-11,51/73,93,2026-11-28,
+13,right edge middle,diagonal,success,1,ok,2,312/495 -> 272/448,9,68/50,98,2026-11-28,
+14,center toward top-right,horizontal,success,1,ok,2,282/455 -> 275/445,9,71/53,101,2026-11-28,
+15,top edge middle,vertical,success,1,ok,3,204/362 -> 238/412 -> 270/440,4,66/58,112,2026-11-28,"Only markers 0, 2, 3 detected, but the box was found: the smaller mask for the missed marker no longer covered it"
+16,left edge middle,diagonal,success,1,ok,2,240/410 -> 258/425,-10,54/73,99,2026-11-28,"Box tilted about 20 deg; gripper closed to 2044 (narrow face or skewed grasp), still holding after lift, box seen in the bin"
+17,center toward bottom-right,vertical,success,1,ok,3,340/498 -> 295/465 -> 262/432,-4,58/66,113,2026-11-28,
+18,center toward bottom-left,diagonal,fail,0,not_found,,,,,27,2026-11-28,"look found nothing: the box touched marker 3's paper and their white regions merged into one 137x36 px blob, over the 115 px length limit"
+19,bottom edge middle,vertical,success,1,ok,2,300/470 -> 262/432,-4,58/66,99,2026-11-28,
+20,center toward top-left,horizontal,success,1,ok,2,240/405 -> 275/445,9,71/53,97,2026-11-28,All four markers found on the second shot

@@ -28,7 +28,8 @@ demo video. Second round:
   150 (no better, Nov 24);
 - a wrist that stops at ±91°, which explains part of those failures (Nov 25);
 - a scripted alternative driven by Claude Code: 12/20 on the second set
-  (Nov 26–28).
+  (Nov 26–28), and 18/20 once it re-centres the gripper from the wrist camera
+  before descending (Nov 28).
 
 No more data collection or training is planned. The project follows
 [nexarm-teleop-latency](https://github.com/lfulai223-wq/nexarm-teleop-latency),
@@ -281,6 +282,57 @@ succeeded 4 times and ACT alone 5; against RTC it was 3 and 4.
   off-centre box, and it works only for this box, these markers and this
   table.
 
+#### Version 2: re-centring from the wrist camera (Nov 28)
+
+Three of v1's failures were boxes a centimetre or two off-centre, and two
+were the vision code missing a marker. Version 2 changes two things:
+
+- **Re-centring from the wrist camera.** `./r wrist` also saves the photo
+  with a pixel ruler drawn across the finger zone, with the fingers' inner
+  edges and their midline marked. Claude reads where the box's long edges
+  cross the ruler and passes the two numbers to `./r align L R`.
+  - The command moves the gripper across the box by the offset divided by a
+    gain (wrist pixels per reference pixel, about 5.4). Each move is capped at
+    about 1 cm, and the total at about 3 cm.
+  - Claude photographs again and repeats until the box is centred within 12
+    px with at least 15 px of table on each side, at most 4 calls.
+  - The gain was measured on the robot and is refined by each pair of calls,
+    so a wrong sign corrects itself on the second move.
+
+  Automatic segmentation of the box in the wrist image was tried first and
+  dropped: on 31 saved photos, washed-out desk, arm shadows and shadowed
+  print fooled every threshold.
+- **Markers.** Markers are detected on the full 1920×1080 frame, with up to 3
+  shots if one is missed. The mask that blanks a missed marker's paper
+  shrank from a circle larger than the paper to the paper's own square.
+
+Same placements, same rules, run after calibration with the code frozen
+([results/agent_v2_trials.csv](results/agent_v2_trials.csv)):
+
+| Set 2 | Agent v2 (Nov 28) | Agent v1 (Nov 26–28) | ACT, 102 demos (Nov 22) | π0.5, RTC (Nov 22) |
+|---|---|---|---|---|
+| Box in the bin | 18/20 | 12/20 | 13/20 | 13/20 |
+
+- **All 18 successes came on the first attempt.** `align` ran in every trial
+  that found the box: 4 needed no move, 11 needed one, 3 needed two.
+  - Before the first move, 5 boxes had a finger over or within 15 px of an
+    edge. v1's rule would have stopped those (trials 2, 11, 13, 15, 17); all
+    5 were grasped.
+  - The final offset was within 11 px in every trial.
+  - A trial took 74–116 s (median 97 s, against 83 s in v1), the extra time
+    being the photos and moves of re-centring.
+- **The two failures were the vision code, not the grasp.** In one the box
+  touched a marker's paper, and their white regions merged into a blob too
+  long to be the box. The other was rejected as too short: the box appeared
+  to lie on its side, which was not confirmed.
+- **Not all of the gain is the code.** In trial 8 the box was placed further
+  in than in v1, so the coverage check did not refuse it. Trials 11 and 12
+  failed in v1 on a dark photo and a shoulder fault, which did not recur.
+- **Reading the comparison.** Placement by placement, v2 alone succeeded 8
+  times and v1 alone 2 (exact sign test p = 0.11). Against ACT it was 6 to 1,
+  against RTC 7 to 2. The runs were on different days and not interleaved, so
+  this describes the runs; it does not test the methods.
+
 ## How it works
 
 ```
@@ -465,5 +517,6 @@ holding its position.
   confirmation before every moving command, and the operator stayed by the
   arm. Its grasp poses are fitted from 20 taught examples, so it works for
   this box, table and marker layout only, and less accurately near the edge of
-  the area. Nothing corrects the grasp in closed loop. It was evaluated once on
-  20 placements, days after the policies.
+  the area. v2's re-centring is closed loop only across the box, only
+  before the descent, and depends on Claude reading the ruler correctly. Each
+  version was evaluated once on 20 placements, days after the policies.

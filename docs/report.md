@@ -30,7 +30,9 @@ Three later experiments (sections 11–13):
 - **A scripted pick-and-place.** Claude Code orchestrates it and the grasp
   poses are taught by hand, with no learned policy. It scored 12/20 on the
   second placement set. Every success came on the first try, and all eight
-  failures came before the grasp.
+  failures came before the grasp. After adding a wrist-camera re-centring
+  step and more robust marker detection, it scored 18/20 on the same
+  placements, under the same rules.
 
 The day-by-day log, in Chinese and including dead ends, is
 [roadmap.md](roadmap.md). Every scored trial is in
@@ -743,6 +745,73 @@ motion looks smooth because it is planned once per move and executed open
 loop. The same property means nothing corrects an off-centre box: three of
 the failures needed only a shift of a centimetre or two.
 
+### Version 2: re-centring from the wrist camera (Nov 28)
+
+**Automatic segmentation, tried first and dropped.** The first plan was to
+segment the box in the wrist image and compute its offset. On the 31 saved
+wrist photos, several colour rules were tried: the blue print plus the white
+border, and "not desk-coloured". All were fooled by washed-out desk, arm
+shadows or print in shadow, including on trial 17's photo, the case that most
+needed it.
+
+**What was built instead** ([agent/robot.py](../agent/robot.py),
+[agent/CLAUDE.md](../agent/CLAUDE.md)):
+- **Ruler.** `wrist` also saves the photo with a ruler on row 330: a tick
+  every 10 px, a number every 50. The open fingers' inner edges are marked at
+  x ≈ 204 and 498 (fixed in the image; located from a dark-pixel frequency
+  map over the 31 photos), and the midline at 351. Claude reads where the
+  box's long edges cross the ruler.
+- **`align L R`.** With offset e = (L + R)/2 − 351, the command does nothing
+  if |e| ≤ 12 and both gaps (L − 204, 498 − R) are at least 15. Otherwise it
+  moves the target across the box (perpendicular to its long axis in the
+  reference frame) by −e/g reference pixels and returns to hover. Each step is
+  capped at 8 px and the total at 20; the coverage check still applies.
+- **The gain g** (wrist px per reference px) is measured from consecutive
+  calls on the same box, (e₂ − e₁)/step. A wrong sign therefore corrects
+  itself on the second move. Measured values are normalised for the wrist
+  branch (θ or θ ± 180°, which mirrors the image) and averaged in
+  `agent/calibration/wrist_align.json`.
+- **Offline check.** In a simulation with a fake arm, it converged in 1 move
+  with the right sign and 2–3 with the wrong one, for gains of 6–15.
+- **Calibration on the robot** (not scored): three boxes, each centred in
+  2–3 moves. The first-guess sign was right. Measured gains were 4.6–6.3,
+  about 5.4 on average. The code was then committed and frozen.
+
+**Markers.** Markers are now detected on the full 1920×1080 frame rather
+than on a 640×360 copy upscaled three times. If fewer than 4 are found, up to
+3 shots are taken and the best one is used. A missed marker's paper is
+blanked with a square the size of the paper instead of a larger circle. On
+the 49 saved look images this changed only one outcome: trial 15 of v1, now
+found.
+
+**Evaluation** (Nov 28, set 2, same rules as v1,
+[results/agent_v2_trials.csv](../results/agent_v2_trials.csv)):
+
+| Set 2 | Agent v2 | Agent v1 | ACT, 102 demos | π0.5, RTC |
+|---|---|---|---|---|
+| Box in the bin | 18/20 | 12/20 | 13/20 | 13/20 |
+
+- **Successes.** All 18 came on the first attempt. The box was found 18
+  times, and `align` needed no move 4 times, one move 11 times and two moves
+  3 times.
+- **Boxes v1 would have stopped.** Before the first move, 5 boxes had a
+  finger over or within 15 px of an edge (trials 2, 11, 13, 15, 17). v1 would
+  have stopped all five; v2 grasped all five.
+- **Final offset.** Within 11 px in every trial.
+- **Time.** Trials took 74–116 s (median 97 s, against 83 s in v1).
+- **The two failures were vision.** In trial 18 the box touched marker 3's
+  paper and the merged white blob, 137×36 px, exceeded the 115 px length
+  limit. In trial 4 the blob was 39×28 px, under the 40 px minimum; the box
+  appeared to lie on its side, which was not confirmed.
+- **Gains that are not the code.** Trial 8 was placed further in than in v1,
+  so the coverage check did not refuse it. The dark wrist photo and the
+  shoulder fault behind v1's trials 11 and 12 did not recur.
+- **Paired, descriptive only.** v2 alone succeeded 8 times and v1 alone 2
+  (exact sign test p = 0.11). Against ACT it was 6 to 1, against RTC 7 to 2.
+- **One trial with a narrow-face grasp.** In trial 16, a box tilted about 20°
+  closed the gripper to 2044, consistent with a narrow-face or skewed grasp.
+  It still held and reached the bin.
+
 ## 14. Problems found along the way
 
 | Problem | How it showed | What was done |
@@ -797,9 +866,10 @@ the failures needed only a shift of a centimetre or two.
 - The scripted agent is not autonomous. Every moving command was confirmed by
   the operator, who stayed by the arm. Its grasp poses come from 20 taught
   examples, so it is tied to this box, desk and marker layout and is least
-  accurate at the edge of the area. It has no closed-loop correction. It was
-  evaluated once, days after the policies, and one trial was re-scored after
-  the operator reported a wrong key.
+  accurate at the edge of the area. Its only closed loop is v2's re-centring:
+  across the box, before the descent, and dependent on Claude reading the
+  ruler. Each version was evaluated once, days after the policies, and one v1
+  trial was re-scored after the operator reported a wrong key.
 
 ## 16. Next steps
 
@@ -808,9 +878,10 @@ planned. What would come next:
 
 - Remove the wrist limit (servo or co-processor settings), then re-record
   the demos that crossed 90°.
-- Close the loop in the scripted agent: measure the box's offset in the wrist
-  image and re-centre before descending. Three of its eight failures needed
-  only a small shift. Also re-take a frame when markers are missed.
+- Make the agent's box detection on the stand camera robust to the box
+  touching a marker's paper, the cause of one of v2's two failures. Then
+  replace Claude's ruler reading with a detector trained on the ruler photos
+  collected so far.
 - Quantify the jitter of each controller from the logged joints (jerk,
   jumps at chunk boundaries, speed at the first close), and compare execution
   strategies for chunked policies.
