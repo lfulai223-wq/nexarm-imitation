@@ -113,6 +113,41 @@ class DemoLoopTest(unittest.TestCase):
         self.assertEqual(clock.now, 60.0)
 
 
+class TrialTest(unittest.TestCase):
+    def _command(self, looks, pick_holding=True):
+        looks = iter(looks)
+
+        def command(*words):
+            if words[0] == "look":
+                return next(looks)
+            if words[0] == "wrist":
+                return {"ok": True, "auto_edges": edges()}
+            if words[0] == "align":
+                return {"ok": True, "aligned": True}
+            if words[0] == "pick":
+                return {"ok": True, "holding": pick_holding}
+            if words[0] == "carry":
+                return {"ok": True, "placed": True}
+            return {"ok": True}
+        return command
+
+    def test_success_on_second_attempt_counts_two_attempts(self) -> None:
+        cmd = self._command([{"ok": True, "found": False}, {"ok": True, "found": True, "reachable": True}])
+        r = DemoLoop(cmd).run_trial()
+        self.assertEqual((r["placed"], r["attempts"], r["stage"]), (True, 2, "ok"))
+
+    def test_three_soft_failures_report_last_stage(self) -> None:
+        cmd = self._command([{"ok": True, "found": True, "reachable": False}] * 3)
+        r = DemoLoop(cmd).run_trial()
+        self.assertEqual((r["placed"], r["attempts"], r["stage"]), (False, 3, "refused"))
+
+    def test_hard_failure_stops_immediately(self) -> None:
+        cmd = self._command([{"ok": False, "error": "camera"}] * 3)
+        r = DemoLoop(cmd).run_trial()
+        self.assertEqual((r["placed"], r["attempts"]), (False, 1))
+        self.assertTrue(r["hard"])
+
+
 class WristVisionTest(unittest.TestCase):
     def test_detects_stable_blue_box_edges(self) -> None:
         image = np.zeros((480, 640, 3), dtype=np.uint8)

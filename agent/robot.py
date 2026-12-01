@@ -17,6 +17,7 @@
     $V agent/robot.py state           # 关节读数、夹爪是否夹着东西
     $V agent/robot.py front           # 支架相机拍一张（不找药盒）
     $V agent/robot.py camref          # 存支架相机背景基准照片（不动机械臂；要在 park）：没码时靠它检查相机有没有被碰
+    $V agent/robot.py trial           # 评测用：一次试抓（recover 后按 demo 流程最多尝试 3 次），配合 eval_agent.py
     $V agent/robot.py recover         # 不看记录、按实测关节判断机械臂在哪，先竖直抬高再回 park；认不出姿态就不动
     $V agent/robot.py demo            # 无语音的定时连续抓取：先 recover 回 park，成功后在 3/30/60 秒找下一盒
 
@@ -942,11 +943,30 @@ def cmd_demo(_args) -> None:
     out(demo=True, **result)
 
 
+def cmd_trial(_args) -> None:
+    """评测用的一次试抓（2026-12-01）：先 recover 回 park，再按 demo 的流程最多尝试 3 次，不等 3/30/60 秒检查点。"""
+    runner = auto_demo.CommandRunner(Path(__file__))
+    status = runner("state")
+    if not status.get("ok"):
+        return out(ok=False, error="读不到机械臂状态（检查从臂 USB）", detail=status)
+    if not status.get("gripper_open"):
+        return out(ok=False, error="夹爪没张开：先人工确认夹爪里没有东西", joints=status.get("joints"))
+    rec = runner("recover")
+    if not rec.get("ok"):
+        return out(ok=False, error="回 park 失败，没有开始试抓", detail=rec)
+
+    def emit(event: dict) -> None:
+        out(ok=True, demo_event=event)
+
+    result = auto_demo.DemoLoop(runner, emit=emit).run_trial()
+    out(trial=True, **result)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("park", "look", "hover", "descend", "lift", "place", "state", "wrist", "front", "pick", "carry", "demo", "recover",
-                 "camref"):
+                 "camref", "trial"):
         sp = sub.add_parser(name)
         sp.add_argument("--quiet", action="store_true", help="不播报")
         if name == "carry":

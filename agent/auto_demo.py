@@ -168,6 +168,29 @@ class DemoLoop:
         self._event("placed", slot=slot, carry=carry)
         return "success", {"carry": carry, "align": detail}
 
+    # 评测用（2026-12-01）：一次试抓 = 最多 max_attempts 次尝试，和 v1、v2 的规则一样（agent 自己重试算数）；
+    # 软失败（没找到、够不着、读尺不准、对正被拒、夹空）后立刻再试，硬失败（掉落、相机 / 串口错误）立刻停。
+    STAGE = {"no_box": "not_found", "unreachable": "refused", "wrist_low_confidence": "wrist_check",
+             "align_refused": "wrist_check", "align_no_progress": "wrist_check", "align_limit": "wrist_check",
+             "empty_grasp": "grip", "carry_failed": "place"}
+
+    def run_trial(self, max_attempts: int = 3) -> dict[str, Any]:
+        reasons = []
+        try:
+            for k in range(1, max_attempts + 1):
+                outcome, detail = self._attempt(f"trial_attempt_{k}")
+                if outcome == "success":
+                    return {"ok": True, "placed": True, "attempts": k, "stage": "ok", "reasons": reasons}
+                reasons.append(detail["reason"])
+                if outcome == "hard":
+                    return {"ok": True, "placed": False, "attempts": k, "stage": self.STAGE.get(detail["reason"], "other"),
+                            "reasons": reasons, "hard": True}
+            return {"ok": True, "placed": False, "attempts": max_attempts,
+                    "stage": self.STAGE.get(reasons[-1], "other"), "reasons": reasons}
+        except KeyboardInterrupt:
+            self._event("stopped", reason="interrupted")
+            return {"ok": False, "placed": False, "stage": "stopped", "reasons": reasons + ["interrupted"]}
+
     def run(self) -> dict[str, Any]:
         """Run until a hard fault, Ctrl+C, or a window has no successful pick."""
         successes = 0
