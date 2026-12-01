@@ -16,6 +16,9 @@
     $V agent/robot.py place           # 按示范里的路线送到收纳盒上方、张开、回到 park
     $V agent/robot.py state           # 关节读数、夹爪是否夹着东西
     $V agent/robot.py front           # 支架相机拍一张（不找药盒）
+    $V agent/robot.py camref          # 存支架相机背景基准照片（不动机械臂；要在 park）：没码时靠它检查相机有没有被碰
+    $V agent/robot.py recover         # 不看记录、按实测关节判断机械臂在哪，先竖直抬高再回 park；认不出姿态就不动
+    $V agent/robot.py demo            # 无语音的定时连续抓取：先 recover 回 park，成功后在 3/30/60 秒找下一盒
 
 安全层（Claude 只能调这些命令，不能直接发关节角）：
   - 每个目标先夹到 LIMITS 里（示范数据里各关节 0.5%–99.5% 的范围再收 50 计数；手腕两个关节不超过中心 ±1030，避开卡住区）；
@@ -43,6 +46,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "agent"))
 import traj  # noqa: E402
 import vision  # noqa: E402
+import auto_demo  # noqa: E402
+import wrist_vision  # noqa: E402
 from check_setup import CAMERAS, apply_exposure  # noqa: E402
 from grasp_map import GRIP_OPEN, GraspMap, load  # noqa: E402
 from voice import say  # noqa: E402
@@ -76,22 +81,39 @@ RULER_Y = 330
 FINGER_L = round(190 + 0.16 * (RULER_Y - 240))   # 204
 FINGER_R = round(507 - 0.095 * (RULER_Y - 240))  # 498
 GRIP_CX = (FINGER_L + FINGER_R) / 2              # 351：两指中线，药盒中心要对到这里
-ALIGN_TOL = 12      # 中心偏差（手腕像素）在这以内、两边余量够，就不用挪
-MIN_GAP = 15        # 每根手指内沿到药盒边缘至少这么多手腕像素（看得到桌面）
-ALIGN_STEP_MAX = 8  # 每次 align 在基准画面里最多挪这么多像素（约 1 cm）
+# 对正的判据（2026-11-30 改）：不要求药盒中心正对两指中线，只要两根手指内沿到药盒边缘都至少 GAP_OK 个手腕像素就算对正。
+# 两指间距 294 px、药盒在标尺行约 165–170 px，正中时两边各约 64 px，所以中心偏 ±29 px 以内都算对正（原来是 ±7 / ±12）。
+# 35 的来历：52 张人工标注的手腕照片上，自动读尺按"两边 ≥ 35"判对正时，没有一张是人工量出某边 < 15 的危险情况（30 时有 1 张），
+# 不用挪就过的比例 72%（原来中心 ±7 的规则只有 23%）；药盒斜几度时手指两端的余量会差十几像素，35 也能兜住。
+GAP_OK = 35
+# 每次 align 在基准画面里最多挪这么多像素。原来 8（约 1 cm）：demo 里 32 次第一次读数有 8 次偏 44–54 手腕像素，
+# 增益约 5.4 时一步最多纠 43 像素，这几次必然要挪两次；增益标定过以后放宽到 12（约 1.5 cm，仍在离桌 5 cm 的上方挪）。
+ALIGN_STEP_MAX = 12
+ALIGN_STEP_UNCAL = 4  # 增益还没标定、符号未知时，第一步只走这么多
 ALIGN_TOTAL_MAX = 20
 ALIGN_CALLS_MAX = 4
 ALIGN_CAL = ROOT / "agent" / "calibration" / "wrist_align.json"
+# hover 前的预校正（2026-11-30）：look 找到药盒后，按 agent/fit_hover_bias.py 从历史 align 拟合的系统偏差，
+# 先把目标沿药盒短边方向挪一点（最多 FF_MAX 个基准像素），hover 就落得更正，align 少挪甚至不用挪。
+HOVER_BIAS = ROOT / "agent" / "calibration" / "hover_bias.json"
+FF_MAX = 6.0
 # 药盒中心横向偏 1 个基准像素，手腕画面里偏多少像素（带符号，按夹爪分支归一）；第一次上机前是估计值：
 # 药盒宽在基准画面约 23 像素、在手腕画面约 240 像素 → 约 10。符号未知，第一次 align 之后按实测更新。
 ALIGN_GAIN0 = 10.0
 # 平滑轨迹（v3，2026-11-28）：加速度上限；离线在 20 个手教位置上比较，carry 由 5.8 秒降到 4.2 秒（中位数），和原折线最多差约 12 计数
 AMAX = 800.0
+# 11-28 提速（hover、carry 两步）：每个关节的速度上限取 150 条示范里从臂实测关节速度的 99 分位（计数/秒），
+# 也就是遥操作时舵机带着药盒常跑到的速度，没有超出过；加速度 2000（示范 95 分位约 4500）。离线 20 个位置：hover 3.0 → 1.8 秒，carry 4.2 → 2.6 秒（约 1.7 倍）。
+# 舵机空载转速约 0.22 秒 / 60°（约 3000 计数/秒），这里最快 1000，留有余量。
+VFAST = [550, 600, 1000, 1000, 800, 1500]
+# 11-30：本人要求固定场景下按不伤舵机的最大速度跑。速度仍取示范 99 分位（遥操作时舵机带着药盒实际跑过的速度），
+# 加速度由 2000 提到 3000（示范 95 分位约 4500）；demo 用到的 hover、pick、carry、recover、park、align 不再有半速段。
+AFAST = 3000.0
 CHECK_UP = 0.4      # carry 先抬 0.4 个 UP（约 2 cm）再判断夹没夹住
 RIM_UP = 0.3        # 收纳盒边沿前的途经点（CARRY_PRE）再抬 0.3 个 UP，给拐角圆滑和药盒下垂留余量
 DROP_CYCLES = 3     # 途中连续这么多个周期判定没夹着，才算掉了
 # 会动的命令开始前用语音报一句（女声 + 桌面通知），让人知道机械臂要动了
-SPOKEN = {"park": "移到收纳盒那边", "look": "拍照找药盒", "hover": "移到药盒上方", "nudge": "微调位置", "align": "对正",
+SPOKEN = {"park": "移到收纳盒那边", "recover": "先抬高再回收纳盒那边", "look": "拍照找药盒", "hover": "移到药盒上方", "nudge": "微调位置", "align": "对正",
           "descend": "下降", "pick": "下降夹取", "carry": "送进收纳盒", "grip close": "合上夹爪", "grip open": "张开夹爪", "lift": "抬起", "place": "送进收纳盒"}
 
 
@@ -169,16 +191,20 @@ class Arm:
         返回 (最后读数, 停下时的行号或 None)。有 monitor 时每个周期读一次从臂（约 5 ms）。"""
         q = np.clip(np.asarray(q, float), LIMITS[:, 0], LIMITS[:, 1])
         t0 = time.perf_counter()
+        self.max_lag = 0
         try:
             for i, row in enumerate(q):
                 c = [int(round(v)) for v in row]
                 self.port.write_positions(c)
                 self.cmd = c
+                # 每个周期读一次从臂（约 5 ms）：记下跟踪滞后（指令 − 读数，前 5 个关节取最大），有 monitor 就交给它判断
+                try:
+                    p = self.port.read_positions(timeout_s=0.015).positions
+                except TimeoutError:
+                    p = None
+                if p is not None and all(0 <= x <= 4095 for x in p):
+                    self.max_lag = max(self.max_lag, max(abs(c[j] - p[j]) for j in range(5)))
                 if monitor is not None:
-                    try:
-                        p = self.port.read_positions(timeout_s=0.015).positions
-                    except TimeoutError:
-                        p = None
                     if p is not None and monitor(i, p):
                         hold = self.read()
                         self.port.write_positions([*hold[:5], c[5]])
@@ -189,8 +215,15 @@ class Arm:
             p = self.read()
             self.port.write_positions(p)
             raise
-        time.sleep(0.2)
-        return self.read(), None
+        # 等到读数和终点差 20 计数以内（最多 0.6 秒），下一步（descend 的位置核对、拍照）才准
+        end = [int(round(v)) for v in q[-1]]
+        t1 = time.perf_counter()
+        while True:
+            p = self.read()
+            if max(abs(p[j] - end[j]) for j in range(5)) <= 20 or time.perf_counter() - t1 > 0.6:
+                break
+            time.sleep(0.05)
+        return p, None
 
     def close(self) -> None:
         self.port.close()
@@ -225,6 +258,8 @@ def save_img(img: np.ndarray, tag: str) -> str:
 def cmd_look(_args) -> None:
     # 码在 1920×1080 原图上认；认出的基准码不到 4 个就重拍，最多拍 3 张，用认出码最多的那张
     # （2026-11-28：第 15、20 次都是这一帧没认出 1 号码）
+    # 2026-12-01：桌上没有码也能用——没认出 ≥ 3 个码时用缓存的对齐（vision.CAMERA_CACHE），
+    # 相机有没有被碰改由背景特征匹配检查（vision.camera_shift）；一张都没认出时不再重拍（桌上本来就没码）
     best = None
     for k in range(3):
         big = snap("front", (1920, 1080))
@@ -233,32 +268,66 @@ def cmd_look(_args) -> None:
         corners = vision.marker_corners_full(big)
         if best is None or len(corners) > len(best[1]):
             best = (big, corners, k + 1)
-        if len(corners) >= 4:
+        if len(corners) >= 4 or not corners:
             break
     big, corners, shots = best
     small = cv2.resize(big, (vision.W, vision.H), interpolation=cv2.INTER_AREA)
-    b, A = vision.find_box(small, corners), vision.to_ref(small, corners)
+    A = vision.to_ref(small, corners)
+    if A is not None:
+        source = "markers"
+        vision.save_camera_cache(A, list(corners), note="look 认出码时自动刷新")
+    else:
+        A = vision.cached_affine()
+        source = "cache"
+        if A is None:
+            return out(ok=False, error="没认出 ≥ 3 个码，也没有缓存的相机对齐：放回码跑一次 look，或者运行 ./r camref",
+                       markers=sorted(corners))
+    check = vision.camera_shift(big, A)
+    b = vision.find_box(small, corners) if source == "markers" else vision.find_box(small, A=A)
     over = small.copy()
-    poly = vision.area_polygon(None if A is None else cv2.invertAffineTransform(A)).astype(np.int32)
+    poly = vision.area_polygon(cv2.invertAffineTransform(A)).astype(np.int32)
     cv2.polylines(over, [poly], True, (255, 0, 255), 1)
     if b is not None:
         cv2.drawContours(over, [b["contour"]], -1, (0, 255, 0), 2)
     img = save_img(over, "look")
-    if A is None:
-        return out(ok=False, error="拍了 3 张，认出的码都少于 3 个（手臂挡住了？先 park）", markers=sorted(corners), image=img)
+    if source == "cache":
+        # 没有码可以纠正相机偏移：检查说挪了、或者没有基准照片，就不给坐标（码在时由码对齐，检查结果只报告）
+        if check["status"] == "moved":
+            return out(ok=False, error=f"相机可能被碰过：起点区挪了约 {check['shift_px']} 像素（报警阈值 {vision.MOVE_ALARM_PX}）。"
+                       "把相机放回原位，或放回码跑一次 look、再运行 ./r camref 重存基准照片", camera_check=check, image=img)
+        if check["status"] == "no_reference":
+            return out(ok=False, error="没有码，也没有背景基准照片，没法确认相机没被碰：机械臂在 park 时运行 ./r camref",
+                       camera_check=check, image=img)
     if b is None:
-        return out(ok=True, found=False, image=img)
+        return out(ok=True, found=False, align_source=source, camera_check=check, image=img)
     d = A[:, :2] @ np.array([np.cos(np.radians(b["angle"])), np.sin(np.radians(b["angle"]))])
     ang = float(((np.degrees(np.arctan2(d[1], d[0])) + 90) % 180) - 90)
     c = vision.apply(A, b["center"])
     gm = GraspMap(load())
     reach = gm.inside(c)
+    ff = hover_feedforward(c, ang, gm) if reach else 0.0
+    a = np.radians(ang)
+    off = ff * np.array([-np.sin(a), np.cos(a)])  # 和 align 用同一个方向：基准画面里垂直于药盒长边
     st = load_state()  # 保留阶段，只换目标
-    st.update(target=dict(center_ref=[float(c[0]), float(c[1])], angle_ref=ang), offset=[0.0, 0.0])
+    st.update(target=dict(center_ref=[float(c[0]), float(c[1])], angle_ref=ang), offset=[float(off[0]), float(off[1])])
     st.pop("align", None)
     save_state(st)
     out(ok=True, found=True, center_ref=[round(float(c[0]), 1), round(float(c[1]), 1)], angle_deg=round(ang),
-        reachable=reach, markers=sorted(corners), shots=shots, image=img)
+        reachable=reach, feedforward_ref=round(ff, 2), markers=sorted(corners), shots=shots, align_source=source,
+        camera_check=check, image=img)
+
+
+def hover_feedforward(c, ang: float, gm: GraspMap) -> float:
+    """look 时先沿药盒短边方向挪多少（基准像素，和 align 的挪动同号）。没有拟合文件、或挪完出了手教覆盖范围，就是 0。"""
+    if not HOVER_BIAS.exists():
+        return 0.0
+    b = json.loads(HOVER_BIAS.read_text())
+    f = float(np.dot(b["coef"], [1.0, (c[0] - b["x0"]) / b["sx"], (c[1] - b["y0"]) / b["sy"]]))
+    f = float(np.clip(f, -FF_MAX, FF_MAX))
+    a = np.radians(ang)
+    if not gm.inside(np.asarray(c, float) + f * np.array([-np.sin(a), np.cos(a)])):
+        return 0.0
+    return f
 
 
 def _target_poses(st: dict) -> tuple[list[int], list[int], np.ndarray]:
@@ -284,6 +353,17 @@ def raised(pose, k: float = CLEAR) -> list[int]:
     return [int(round(v)) for v in np.asarray(pose, float) + k * UP]
 
 
+def fast_to(arm: "Arm", *waypoints, monitor=None) -> list[int]:
+    """从当前指令沿途经点走平滑轨迹，全程按 VFAST / AFAST（demo 用到的动作都走这里）。"""
+    _, qs = traj.plan([arm.cmd, *waypoints], VFAST, AFAST)
+    p, _ = arm.follow(qs, monitor)
+    return p
+
+
+def open_gripper(arm: "Arm") -> list[int]:
+    return fast_to(arm, [*arm.cmd[:5], GRIP_OPEN])
+
+
 def leave_table(arm: "Arm", phase: str | None) -> list[int]:
     """在桌面附近（上方或夹取高度）时先原地竖直抬到平移高度。"""
     cur = arm.read()
@@ -304,19 +384,18 @@ def cmd_hover(_args) -> None:
         cur = arm.cmd
         phase = st.get("phase")
         if phase == "grasp":  # 刚在桌面高度：原地竖直抬回上方（手教的上方就在夹取点正上方）
-            wp, sc = [cur, [*hover[:5], cur[5]]], [0.5]
+            wp = [cur, [*hover[:5], cur[5]]]
         else:
             # 一条平滑轨迹：（在桌面附近就先原地竖直抬高）→ 高处平移到目标正上方 → 竖直下到上方
-            wp, sc = [cur], []
+            wp = [cur]
             if phase == "hover":
                 wp.append(raised(cur))
-                sc.append(0.5)
             wp += [raised(hover), hover]
-            sc += [1.0, 0.5]
-        _, qs = traj.plan(wp, VMAX, AMAX, seg_scale=sc)
+        _, qs = traj.plan(wp, VFAST, AFAST)
         p, _ = arm.follow(qs)
         set_phase("hover")
-        out(ok=True, at="hover", target_ref=xy.round(1).tolist(), joints=p, seconds=round(len(qs) / traj.RATE, 1))
+        out(ok=True, at="hover", target_ref=xy.round(1).tolist(), joints=p, seconds=round(len(qs) / traj.RATE, 1),
+            max_lag=arm.max_lag)
     finally:
         arm.close()
 
@@ -438,6 +517,7 @@ def cmd_pick(_args) -> None:
         cur = arm.read()
         if st.get("phase") != "hover" or max(abs(cur[i] - hover[i]) for i in range(5)) > 60:
             return out(ok=False, error="不在这个目标的上方，先 hover", joints=cur)
+        # 下降到夹取高度保持原来的速度（VSLOW 200 计数/秒、加速度 AMAX 800；本人 11-30 要求，不跟其他动作一起提速）
         _, qs = traj.plan([arm.cmd, [*grasp[:5], arm.cmd[5]]], VSLOW, AMAX)
         arm.follow(qs)
         set_phase("grasp")
@@ -448,12 +528,11 @@ def cmd_pick(_args) -> None:
         if holding(p, final):
             return out(ok=True, at="grasp", holding=True, gripper=p[5], command=final)
         # 没夹到：张开、竖直回到上方
-        arm.move([*p[:5], GRIP_OPEN], 800)
+        open_gripper(arm)
         st = load_state()
         st.pop("grip_cmd", None)
         save_state(st)
-        _, qs = traj.plan([arm.cmd, hover], VSLOW, AMAX)
-        p2, _ = arm.follow(qs)
+        p2 = fast_to(arm, hover)
         set_phase("hover")
         out(ok=True, at="hover", holding=False, gripper=p[5], command=final, joints=p2)
     finally:
@@ -517,13 +596,13 @@ def cmd_carry(args) -> None:
         pre = np.array([*CARRY_PRE, w, g], float) + RIM_UP * UP
         rel = np.array([*RELEASE, w, g], float)
         path_pts = [G, chk, hi, mid, pre, rel]
-        ts, qs = traj.plan(path_pts, VMAX, AMAX, seg_scale=[0.5, 0.5, 1.0, 1.0, 0.5])
+        ts, qs = traj.plan(path_pts, VFAST, AFAST)
         # 检查点在轨迹里的行号：离 chk 最近的那一行
         i_chk = int(np.argmin(np.abs(qs[:, :5] - chk[:5]).max(1)))
         state = dict(bad=0, why=None, chk_img=None)
 
         def monitor(i: int, p) -> bool:
-            if i == i_chk:
+            if i >= i_chk and state["chk_img"] is None:  # 过检查点后第一帧（相机刚打开时可能还没出帧）
                 state["chk_img"] = rec.save("carry_check")
             if i < i_chk:
                 return False
@@ -537,26 +616,25 @@ def cmd_carry(args) -> None:
             return False
 
         p, stopped = arm.follow(qs, None if dry else monitor)
+        lag = arm.max_lag  # 送到松手点这一段的最大跟踪滞后（回 park 那段会覆盖，所以先存下）
         if stopped is not None:
             img = rec.save("carry_stop")
-            arm.move([*p[:5], GRIP_OPEN], 800)
+            open_gripper(arm)
             st = load_state()
             st.pop("grip_cmd", None)
             save_state(st)
-            _, back = traj.plan([arm.cmd, raised(arm.cmd), PARK], VMAX, AMAX, seg_scale=[0.5, 1.0])
-            p2, _ = arm.follow(back)
+            p2 = fast_to(arm, raised(arm.cmd), PARK)
             set_phase("park")
             return out(ok=True, placed=False, reason=state["why"], gripper=p[5], command=g, check_image=state["chk_img"],
                        stop_image=img, joints=p2)
         mid_img = rec.save("carry_release")
-        arm.move([*rel[:5], GRIP_OPEN], 800)
+        open_gripper(arm)
         st = load_state()
         st.pop("grip_cmd", None)
         save_state(st)
-        _, back = traj.plan([arm.cmd, PARK], VMAX, AMAX)
-        p2, _ = arm.follow(back)
+        p2 = fast_to(arm, PARK)
         set_phase("park")
-        out(ok=True, placed=True, at="park", seconds=round(len(qs) / traj.RATE, 1), check_image=state["chk_img"],
+        out(ok=True, placed=True, at="park", seconds=round(len(qs) / traj.RATE, 1), max_lag=lag, check_image=state["chk_img"],
             release_image=mid_img, joints=p2)
     finally:
         rec.close()
@@ -585,16 +663,122 @@ def cmd_place(_args) -> None:
         arm.close()
 
 
+# 上电初始姿态（关节 1–4）：厂家固件上电后自己摆到这里，手臂收着、夹爪低低地停在起点区中间。
+# 11-28 实测 [2058, 1606, 1485, 1998]、11-30 实测 [2040, 1614, 1500, 1907]，取平均。
+REST_POSE = [2049, 1610, 1492, 1952]
+POSE_TOL = 150   # 实测关节 1–4 和某个已知姿态最多差这么多计数，才算认出来
+PARK_TOL = 100   # 关节 1–5 都在 PARK 的这个范围内，就当已经在 park
+
+
+def classify_pose(p, st: dict | None = None) -> tuple[str | None, float, str]:
+    """只按实测关节判断机械臂大概在哪（不信 state.json 里的阶段，它在断电重启后会过时）。
+    返回 (类别, 和最近已知姿态的差, 那个姿态的名字)；类别：
+      park  —— 已经在 park 附近；
+      table —— 起点区桌面附近：上电初始姿态、20 个手教点的上方 / 夹取姿态、当前目标的上方 / 夹取姿态；要先竖直抬高；
+      bin   —— 收纳盒那边的运输路线上（CARRY_MID、CARRY_PRE、RELEASE）：本来就在高处，直接回 park；
+      None  —— 认不出：不动，交给人处理。"""
+    if max(abs(p[i] - PARK[i]) for i in range(5)) <= PARK_TOL:
+        return "park", float(max(abs(p[i] - PARK[i]) for i in range(5))), "PARK"
+    cands = [("table", "上电初始姿态", REST_POSE)]
+    for k, q in enumerate(load(), 1):
+        cands += [("table", f"手教点 {k} 上方", q["hover"][:4]), ("table", f"手教点 {k} 夹取", q["grasp"][:4])]
+    if st and "target" in st:
+        try:
+            h, g, _ = _target_poses(st)
+            cands += [("table", "当前目标上方", h[:4]), ("table", "当前目标夹取", g[:4])]
+        except SystemExit:  # 目标不在覆盖范围：不作为参照
+            pass
+    cands += [("bin", "CARRY_MID", CARRY_MID), ("bin", "CARRY_PRE", CARRY_PRE), ("bin", "RELEASE", RELEASE)]
+    j = np.asarray(p[:4], float)
+    d, kind, name = min((float(np.abs(j - np.asarray(c, float)).max()), kind, name) for kind, name, c in cands)
+    return (kind if d <= POSE_TOL else None), d, name
+
+
+def _recover_to_park(arm: "Arm", kind: str) -> list[int]:
+    """按 classify_pose 的类别回 park：table 先原地竖直抬高 CLEAR 个 UP（慢速），再走到 PARK；bin、park 直接走到 PARK。"""
+    cur = list(arm.cmd)
+    park = [*PARK[:5], cur[5]]  # 夹爪保持当前（调用方已确认是张开的）
+    if max(abs(cur[i] - park[i]) for i in range(5)) <= 3:
+        return arm.read()
+    if kind == "table":
+        return fast_to(arm, raised(cur), park)
+    return fast_to(arm, park)
+
+
+def _gripper_closed(p) -> bool:
+    return p[5] > GRIP_OPEN + 40
+
+
+def cmd_recover(_args) -> None:
+    """不看记录、按实测关节回 park（demo 启动时也会先跑这个）。认不出姿态、夹爪没张开就不动。"""
+    st = load_state()
+    arm = Arm()
+    try:
+        p = arm.read()
+        if _gripper_closed(p):
+            return out(ok=False, error="夹爪没张开（可能夹着东西）：先人工确认、处理后再 recover", joints=p)
+        kind, dist, name = classify_pose(p, st)
+        if kind is None:
+            return out(ok=False, error="认不出机械臂现在的姿态，不敢自动移动：请人工把它移到 park 附近或断电重启", joints=p,
+                       nearest=name, distance=round(dist))
+        p2 = _recover_to_park(arm, kind)
+        st = load_state()
+        st["phase"] = "park"
+        st.pop("grip_cmd", None)
+        save_state(st)
+        out(ok=True, at="park", recovered_from=kind, nearest=name, distance=round(dist), joints=p2)
+    finally:
+        arm.close()
+
+
 def cmd_park(_args) -> None:
     st = load_state()
     arm = Arm()
     try:
-        leave_table(arm, st.get("phase"))
-        p = arm.move(PARK)
+        phase = st.get("phase")
+        if phase in ("hover", "grasp"):  # 记录可信的情况：先原地竖直抬高，再回 park（一条平滑轨迹）
+            cur = list(arm.cmd)
+            wp = ([raised(cur, 1.0)] if phase == "grasp" else []) + [raised(cur, CLEAR + (1.0 if phase == "grasp" else 0.0)), PARK]
+            p = fast_to(arm, *wp)
+        else:
+            # 记录是 park（或没有），但实测可能不在 park（例如断电重启后停在上电初始姿态）：按实测姿态决定，
+            # 不再从任意姿态直接插值到 PARK（11-26 从上电初始姿态直接插值，路上夹爪下沉碰到过药盒）
+            p0 = arm.read()
+            kind, dist, name = classify_pose(p0, st)
+            if kind is None:
+                return out(ok=False, error="记录是 park，但实测不在 park，也认不出现在的姿态：先人工处理，或用 ./r recover 查看原因",
+                           joints=p0, nearest=name, distance=round(dist))
+            if kind == "park":
+                p = fast_to(arm, PARK)
+            else:
+                p = _recover_to_park(arm, kind)
         set_phase("park")
         out(ok=True, at="park", joints=p)
     finally:
         arm.close()
+
+
+def cmd_camref(_args) -> None:
+    """存支架相机的背景基准照片（不动机械臂）：机械臂要在 park，起点区最好空着。认出 ≥ 3 个码时顺便刷新缓存的对齐。"""
+    arm = Arm()
+    try:
+        p = arm.read()
+    finally:
+        arm.close()
+    if classify_pose(p)[0] != "park":
+        return out(ok=False, error="机械臂不在 park：先 ./r park（基准照片里手臂的位置要和平时拍照时一样）", joints=p)
+    big = snap("front", (1920, 1080))
+    if big is None:
+        return out(ok=False, error="支架相机打不开")
+    small = cv2.resize(big, (vision.W, vision.H), interpolation=cv2.INTER_AREA)
+    corners = vision.marker_corners_full(big)
+    A = vision.to_ref(small, corners)
+    if A is not None:
+        vision.save_camera_cache(A, list(corners), note="camref 时认出码")
+    elif vision.cached_affine() is None:
+        return out(ok=False, error="没有码也没有缓存的对齐：先放回码跑一次 look（或 camref）")
+    path = vision.save_stand_reference(big)
+    out(ok=True, reference=path, markers=sorted(corners), cache_refreshed=A is not None)
 
 
 def cmd_state(_args) -> None:
@@ -628,8 +812,14 @@ def cmd_wrist(_args) -> None:
     if f is None:
         return out(ok=False, error="手臂相机打不开")
     raw = save_img(f, "wrist")
+    # 自动 demo 使用同一张原始照片；人工流程仍可查看完整标尺图。低置信度
+    # 会显式返回 ok:false，绝不由这里猜测或触发运动。
+    edges = wrist_vision.detect_edges_robust(f, ruler_y=RULER_Y)  # 标尺行被影子压住时换行读，结果换算回标尺行
+    auto_img = save_img(wrist_vision.annotate(f, edges, ruler_y=RULER_Y, finger_left=FINGER_L, finger_right=FINGER_R),
+                        "wrist_auto")
     out(ok=True, image=save_img(ruler(f), "wrist_ruler"), raw=raw, brightness=round(float(f.mean())),
-        ruler_y=RULER_Y, finger_left=FINGER_L, finger_right=FINGER_R, center=GRIP_CX)
+        ruler_y=RULER_Y, finger_left=FINGER_L, finger_right=FINGER_R, center=GRIP_CX,
+        auto_edges=edges, auto_image=auto_img)
 
 
 def _branch(st: dict, hover: list[int]) -> int:
@@ -670,31 +860,42 @@ def cmd_align(args) -> None:
     calls = hist["calls"] if hist else 0
     g0, src = _align_gain()
     g = g0 * (-1) ** k
-    # 上一次 align 挪过，这次的偏差就是挪完的结果：先实测增益（对正了也测，标定才准），再决定挪不挪
+    calibrated = src != "initial guess (sign unknown)"
+    measured = None
+    # 上一次 align 挪过，这次的偏差就是挪完的结果，可以实测增益。
+    # 有标定时挪动一律用标定增益，实测值只记录：11-30 一次 demo 里第一步只走了预期的一半多，实测增益 3.0（标定 5.4），
+    # 按 3.0 算第二步就挪过了头，第三步又反方向挪回来（4 次 align、2 次反向）。读数有 ±4 px 噪声、小步还有舵机死区，
+    # 单次实测太不稳；只有还没标定（符号未知）时才用实测值，让方向猜错能自己纠正。
     if hist and abs(hist["step"]) > 0.5 and not hist.get("measured"):
         gm_ = (e - hist["e"]) / hist["step"]
-        if 3 <= abs(gm_) <= 40:  # 实测的增益（画面像素 / 基准像素）合理，就用它，并存成标定（按分支归一）
-            g, src = gm_, "measured from the last align"
-            cal = json.loads(ALIGN_CAL.read_text()) if ALIGN_CAL.exists() else {"n": 0, "history": []}
-            gk = gm_ * (-1) ** k
-            m = cal["n"]
-            cal["gain"] = gk if m == 0 or np.sign(cal.get("gain", gk)) != np.sign(gk) else (cal["gain"] * m + gk) / (m + 1)
-            cal["n"] = m + 1
-            cal["history"] = (cal.get("history", []) + [dict(time=datetime.now().isoformat(timespec="seconds"),
-                                                              gain=round(gk, 2), branch=k)])[-30:]
-            ALIGN_CAL.write_text(json.dumps(cal, ensure_ascii=False, indent=1))
+        if 3 <= abs(gm_) <= 40:
+            measured = gm_
+            if not calibrated:
+                g, src = gm_, "measured from the last align"
+            # 自动读尺（demo 用 --strict）只在这个药盒内用实测增益，不写全局标定：11-29 的 demo 里自动读尺读错过几次，
+            # 把 −6.96、−20.35 这类值写进了 wrist_align.json，增益从 5.4 漂到约 10。标定只由人工读尺更新。
+            if not getattr(args, "strict", False):
+                cal = json.loads(ALIGN_CAL.read_text()) if ALIGN_CAL.exists() else {"n": 0, "history": []}
+                gk = gm_ * (-1) ** k
+                m = cal["n"]
+                cal["gain"] = gk if m == 0 or np.sign(cal.get("gain", gk)) != np.sign(gk) else (cal["gain"] * m + gk) / (m + 1)
+                cal["n"] = m + 1
+                cal["history"] = (cal.get("history", []) + [dict(time=datetime.now().isoformat(timespec="seconds"),
+                                                                  gain=round(gk, 2), branch=k)])[-30:]
+                ALIGN_CAL.write_text(json.dumps(cal, ensure_ascii=False, indent=1))
             hist["measured"] = True
             st["align"] = hist
             save_state(st)
-    if abs(e) <= ALIGN_TOL and gl >= MIN_GAP and gr >= MIN_GAP:
+    mg = None if measured is None else round(measured, 1)
+    if gl >= GAP_OK and gr >= GAP_OK:
         return out(ok=True, aligned=True, moved=False, error_px=round(e), gap_left=round(gl), gap_right=round(gr),
-                   gain=round(g, 1), gain_source=src)
-    if R - L > FINGER_R - FINGER_L - 2 * MIN_GAP:
+                   gain=round(g, 1), gain_source=src, measured_gain=mg)
+    if R - L > FINGER_R - FINGER_L - 2 * GAP_OK:
         return out(ok=False, aligned=False, error="药盒比两指间距减去两边余量还宽，挪不出两边余量（药盒是不是翻成了宽面、或者斜着？）",
                    width=round(R - L))
     if calls >= ALIGN_CALLS_MAX:
         return out(ok=False, aligned=False, error=f"已经 align {calls} 次还没对正，停下", error_px=round(e))
-    lim = ALIGN_STEP_MAX if src != "initial guess (sign unknown)" else ALIGN_STEP_MAX / 2  # 符号还没标定时第一步走小一点
+    lim = ALIGN_STEP_MAX if calibrated else ALIGN_STEP_UNCAL  # 符号还没标定时第一步走小一点
     step = float(np.clip(-e / g, -lim, lim))
     off = np.array(st.get("offset", [0, 0])) + step * n
     if np.linalg.norm(off) > ALIGN_TOTAL_MAX:
@@ -705,10 +906,10 @@ def cmd_align(args) -> None:
     hover, _, xy = _target_poses(st)  # 不在手教覆盖范围里会在这里拒绝
     arm = Arm()
     try:
-        p = arm.move(hover, VSLOW)
+        p = arm.move(hover, VSLOW)  # 对正的挪动保持原来的慢速直线（本人 11-30 要求，不跟其他动作一起提速）
         out(ok=True, aligned=False, moved=True, error_px=round(e), gap_left=round(gl), gap_right=round(gr),
             step_ref=round(step, 1), offset=[round(v, 1) for v in off], gain=round(g, 1), gain_source=src,
-            calls=calls + 1, target_ref=xy.round(1).tolist(), joints=p)
+            measured_gain=mg, calls=calls + 1, target_ref=xy.round(1).tolist(), joints=p)
     finally:
         arm.close()
 
@@ -718,16 +919,41 @@ def cmd_front(_args) -> None:
     out(ok=f is not None, image=save_img(f, "front") if f is not None else None)
 
 
+def cmd_demo(_args) -> None:
+    """连续演示入口：只编排已有安全命令，不直接控制关节或相机。"""
+    runner = auto_demo.CommandRunner(Path(__file__))
+    status = runner("state")
+    if not status.get("ok"):
+        return out(ok=False, error="demo 启动前读不到机械臂状态（检查从臂 USB）", detail=status)
+    if not status.get("gripper_open"):
+        return out(ok=False, error="demo 只能在夹爪张开时启动：先人工确认夹爪里没有东西", joints=status.get("joints"))
+    # 不管记录写的是什么，先按实测关节回到 park（上电初始姿态、上方 / 夹取高度会先竖直抬高）；认不出姿态就不启动
+    rec = runner("recover")
+    out(ok=True, demo_event={"event": "recover", "result": rec})
+    if not rec.get("ok"):
+        return out(ok=False, error="demo 启动前回 park 失败，没有开始抓取", detail=rec)
+
+    def emit(event: dict) -> None:
+        # 事件既打印给演示操作者，也写入既有 JSONL；子命令输出由调度器捕获，
+        # 所以终端仍是一行一个结构化事件。
+        out(ok=True, demo_event=event)
+
+    result = auto_demo.DemoLoop(runner, emit=emit).run()
+    out(demo=True, **result)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("park", "look", "hover", "descend", "lift", "place", "state", "wrist", "front", "pick", "carry"):
+    for name in ("park", "look", "hover", "descend", "lift", "place", "state", "wrist", "front", "pick", "carry", "demo", "recover",
+                 "camref"):
         sp = sub.add_parser(name)
         sp.add_argument("--quiet", action="store_true", help="不播报")
         if name == "carry":
             sp.add_argument("--dry", action="store_true", help="空跑路线：夹爪空着、不判断夹没夹住")
     al = sub.add_parser("align")
     al.add_argument("--quiet", action="store_true")
+    al.add_argument("--strict", action="store_true", help="自动读尺（demo）：实测增益不写进全局标定")
     al.add_argument("left", type=float)
     al.add_argument("right", type=float)
     n = sub.add_parser("nudge")

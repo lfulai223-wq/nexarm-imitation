@@ -7,3 +7,6 @@ outputs/
 
 # 生成的打印文件（scripts/make_print_sheets.py 可以重新生成）
 print/
+
+# 支架相机背景基准照片（./r camref 生成）：画面里有房间，只留在本地
+agent/calibration/stand_reference.jpg
